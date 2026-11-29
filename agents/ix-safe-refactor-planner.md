@@ -90,7 +90,7 @@ ix decisions --format json
 ix plan list --format json
 ```
 
-- If ix says `decisions` is an unknown command, run `ix decide list --format json` instead: Ix Pro after 0.2.0 replaced `ix decisions` with it. Run it only then. In Pro 0.2.0 `ix decide` records a decision; if it asks for `--rationale`, stop and do not add one.
+- Only if `ix decisions` answers `unknown command 'decisions'`, run `ix decide list --format json` instead: Ix Pro after 0.2.0 replaced `ix decisions` with it. Never run it first, and never add `--rationale`: Pro 0.2.0 has no `list` subcommand, and its `ix decide` records decisions. Report any other error instead of running it, except that Ix Pro is required: then skip this step.
 - Surface any decisions that apply to the targets — these may restrict how or whether certain changes are safe
 - If a plan already exists for this change set, align the output to it rather than duplicating
 - Skip this step if ix pro commands are not enabled
