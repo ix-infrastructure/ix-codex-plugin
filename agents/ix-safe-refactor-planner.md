@@ -90,6 +90,7 @@ ix decisions --format json
 ix plan list --format json
 ```
 
+- If ix says `decisions` is an unknown command, run `ix decide list --format json` instead: Ix Pro after 0.2.0 replaced `ix decisions` with it. Run it only then. In Pro 0.2.0 `ix decide` records a decision; if it asks for `--rationale`, stop and do not add one.
 - Surface any decisions that apply to the targets — these may restrict how or whether certain changes are safe
 - If a plan already exists for this change set, align the output to it rather than duplicating
 - Skip this step if ix pro commands are not enabled
@@ -148,5 +149,5 @@ Symbols affected by changes to multiple targets:
 
 ## Related Decisions
 
-[Any architectural decisions from ix decisions that constrain this refactor — omit section if none found or pro unavailable]
+[Any architectural decisions recorded in Ix Pro that constrain this refactor — omit section if none found or pro unavailable]
 ```
