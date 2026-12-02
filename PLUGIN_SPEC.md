@@ -97,7 +97,7 @@ ix-codex-plugin/
 
 | Script | Codex event | Detection mechanism | Behavior |
 |---|---|---|---|
-| `session_start.py` | `SessionStart` | `startup\|resume\|compact\|clear` | Emits short Ix guidance as `additionalContext` JSON; on `compact`/`clear`, resets the token runtime's memo via `ix hook runtime --host codex` |
+| `session_start.py` | `SessionStart` | `startup\|resume\|compact\|clear` | Emits short Ix guidance as `additionalContext` JSON; on `compact`/`clear`, tells the token runtime to forget what the model was shown |
 | `user_prompt_submit.py` | `UserPromptSubmit` | — | Checks Pro status; injects `ix briefing` output if available; 10-min gate |
 | `pre_tool_use.py` | `PreToolUse` | `Bash\|apply_patch` | Write warning; token-runtime hand-off (approvals off, CLI has `runtime`); opt-in search/read hints; non-fatal |
 | `stop.py` | `Stop` | — | Runs `ix map` async to refresh full graph |
