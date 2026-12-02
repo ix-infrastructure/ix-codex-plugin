@@ -6,9 +6,9 @@ This repo ports the `ix-claude-plugin` hook model into Codex's hook runtime.
 
 | Codex Event | Script | Purpose |
 |---|---|---|
-| `SessionStart` | `hooks/session_start.py` | Inject the Ix operating model and graph-first rules |
+| `SessionStart` (`startup\|resume\|compact\|clear`) | `hooks/session_start.py` | Inject short Ix guidance; after a compaction or a clear, tell the token runtime to forget what the model was shown |
 | `UserPromptSubmit` | `hooks/user_prompt_submit.py` | Inject `ix briefing` once per 10 minutes when Ix Pro is available |
-| `PreToolUse` (`Bash\|apply_patch`) | `hooks/pre_tool_use.py` | Pre-edit blast-radius warning; hands other Bash commands to the token runtime when the CLI has it; search/read hints opt-in |
+| `PreToolUse` (`Bash\|apply_patch`) | `hooks/pre_tool_use.py` | Pre-edit blast-radius warning; with approvals off (`bypassPermissions`), hands other Bash commands to the token runtime when the CLI has it; search/read hints opt-in, and still apply when the runtime leaves a command alone |
 | `PostToolUse` (`Bash\|apply_patch`) | `hooks/post_tool_use.py` | After a detected file write, request the guarded repository map (below) |
 | `Stop` | `hooks/stop.py` | After each response, request the guarded repository map (below) |
 

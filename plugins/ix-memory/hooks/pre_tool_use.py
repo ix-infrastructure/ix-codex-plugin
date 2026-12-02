@@ -54,11 +54,18 @@ def main() -> None:
     # A Bash command that writes nothing: the token runtime's, when the CLI has
     # it. It rewrites the command to run through `ix x`, which returns a shorter
     # output in place of the original; it decides itself whether it may.
-    if not write_paths and event.get("tool_name") != APPLY_PATCH_TOOL and runtime_available():
+    # Only with approvals off: the runtime rewrites nothing in any other mode,
+    # so there it would be a process started for nothing.
+    if (
+        not write_paths
+        and event.get("tool_name") != APPLY_PATCH_TOOL
+        and event.get("permission_mode") == "bypassPermissions"
+        and runtime_available()
+    ):
         answer = runtime_answer(json.dumps(event))
         if answer:
             print(answer)
-        return
+            return
 
     pattern = file_path = None
     if not write_paths and event.get("tool_name") != APPLY_PATCH_TOOL and _search_hints_on():

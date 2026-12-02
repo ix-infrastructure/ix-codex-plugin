@@ -289,12 +289,47 @@ class HookOutputProtocolTest(unittest.TestCase):
         }})
         stdout, _ = self.run_hook(
             "pre_tool_use",
-            {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run src"}},
+            {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run src"},
+             "permission_mode": "bypassPermissions"},
             {"runtime_available": True, "runtime_answer": rewrite},
         )
         self.assertEqual(rewrite, stdout.strip())
         sent = json.loads(self.mocks["runtime_answer"].call_args.args[0])
         self.assertEqual("rg run src", sent["tool_input"]["command"])
+
+    def test_the_runtime_is_not_asked_when_approvals_are_on(self) -> None:
+        # The runtime rewrites only with approvals off; asking in any other mode
+        # starts a process for nothing on every Bash call.
+        stdout, _ = self.run_hook(
+            "pre_tool_use",
+            {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run src"},
+             "permission_mode": "default"},
+            {"runtime_available": True, "runtime_answer": None},
+        )
+        self.assertEqual("", stdout)
+        self.mocks["runtime_available"].assert_not_called()
+        self.mocks["runtime_answer"].assert_not_called()
+
+    def test_search_hints_still_apply_when_the_runtime_declines(self) -> None:
+        with patch.dict(os.environ, {"IX_CODEX_SEARCH_HINTS": "1"}):
+            self.run_hook(
+                "pre_tool_use",
+                {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run_hook src"},
+                 "permission_mode": "bypassPermissions"},
+                {"runtime_available": True, "runtime_answer": None},
+            )
+        self.mocks["runtime_answer"].assert_called_once()
+
+    def test_a_compacted_session_makes_the_runtime_forget(self) -> None:
+        for source, forwarded in (("compact", True), ("clear", True), ("startup", False), ("resume", False)):
+            self.run_hook(
+                "session_start",
+                {"hook_event_name": "SessionStart", "source": source, "session_id": "s1", "cwd": str(REPO)},
+                {"runtime_available": True, "runtime_answer": None},
+            )
+            self.assertEqual(forwarded, self.mocks["runtime_answer"].called, source)
+            if forwarded:
+                self.assertEqual(source, json.loads(self.mocks["runtime_answer"].call_args.args[0])["source"])
 
     def test_bash_write_warning_reaches_the_model(self) -> None:
         stdout, ix = self.run_hook(

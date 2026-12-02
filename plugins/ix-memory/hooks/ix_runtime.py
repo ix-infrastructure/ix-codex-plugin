@@ -47,8 +47,9 @@ def runtime_available() -> bool:
         try:
             result = subprocess.run(argv, capture_output=True, text=True, timeout=RUNTIME_TIMEOUT_SECONDS, check=False)
             caps = json.loads(result.stdout) if result.returncode == 0 else None
-            runtime = isinstance(caps, dict) and "runtime" in (caps.get("hooks") or [])
-        except (OSError, ValueError, subprocess.SubprocessError):
+            hooks = caps.get("hooks") if isinstance(caps, dict) else None
+            runtime = isinstance(hooks, list) and "runtime" in hooks
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
             runtime = False
     _write_cache(RUNTIME_CACHE_PATH, {"timestamp": time.time(), "runtime": runtime})
     return runtime

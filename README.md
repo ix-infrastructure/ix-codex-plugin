@@ -13,7 +13,7 @@ This repo now mirrors the `ix-claude-plugin` content model as closely as Codex c
 - Codex-specific helper skills for routing and onboarding
 - the same graph-first operating guidance
 - the same agent playbooks, shipped here as reusable docs under `agents/`
-- hook behavior that front-runs shell search/read actions with Ix context
+- hooks that never add text to a tool result: pre-edit blast-radius warnings, and, with an Ix CLI that has the token runtime and approvals off, shorter shell output in place of the original (search/read hints are opt-in, `IX_CODEX_SEARCH_HINTS=1`)
 
 Codex runtime limitation:
 - Codex does not currently expose Claude-style hook matchers for `Grep`, `Glob`, or `Read`, or the Claude plugin manifest format. File edits are hooked through Codex's `apply_patch` tool.

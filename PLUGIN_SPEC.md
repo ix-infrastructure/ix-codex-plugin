@@ -36,7 +36,7 @@ Fully operational v1.0.0 plugin. Mirrors the Claude plugin content model semanti
 **What it does today:**
 - Injects Ix operating guidance at session start via `SessionStart` hook
 - Injects session briefing at prompt time via `UserPromptSubmit` hook (Ix Pro only, once per 10 min)
-- Intercepts Bash commands; detects grep/rg patterns; front-runs with `ix text` + `ix locate` (Python)
+- Warns before Bash or `apply_patch` writes with the edited symbols' blast radius; with approvals off and an Ix CLI that has the token runtime, rewrites other Bash commands to run through `ix x` (shorter output in place of the original); grep/rg/read hints only with `IX_CODEX_SEARCH_HINTS=1`
 - Runs `ix map` async at session end via `Stop` hook (full graph refresh)
 
 **What is NOT wired (gaps vs Claude plugin):**
@@ -97,9 +97,9 @@ ix-codex-plugin/
 
 | Script | Codex event | Detection mechanism | Behavior |
 |---|---|---|---|
-| `session_start.py` | `SessionStart` | — | Emits Ix operating guidance as `additionalContext` JSON |
+| `session_start.py` | `SessionStart` | `startup\|resume\|compact\|clear` | Emits short Ix guidance as `additionalContext` JSON; on `compact`/`clear`, resets the token runtime's memo via `ix hook runtime --host codex` |
 | `user_prompt_submit.py` | `UserPromptSubmit` | — | Checks Pro status; injects `ix briefing` output if available; 10-min gate |
-| `pre_tool_use.py` | `PreToolUse` | Parses Bash command string for `grep`/`rg`/`cat`/`head`/`tail` | Front-runs with `ix text <terms>` + `ix locate <terms>`; non-fatal |
+| `pre_tool_use.py` | `PreToolUse` | `Bash\|apply_patch` | Write warning; token-runtime hand-off (approvals off, CLI has `runtime`); opt-in search/read hints; non-fatal |
 | `stop.py` | `Stop` | — | Runs `ix map` async to refresh full graph |
 
 ### Python hook architecture (common.py utilities)

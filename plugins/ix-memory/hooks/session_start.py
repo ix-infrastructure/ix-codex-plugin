@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+
 from common import (
     emit_json,
     find_workspace_root,
@@ -10,7 +12,14 @@ from common import (
     load_plugin_version,
     model_context,
     read_event,
+    runtime_answer,
+    runtime_available,
 )
+
+# Sources after which the model no longer holds what tools printed before:
+# the token runtime must forget it, or it would point new output at text that
+# is gone.
+_CONTEXT_RESET_SOURCES = {"compact", "clear"}
 
 _STATIC_GUIDANCE = "\n".join([
     "Ix Memory is available in this workspace.",
@@ -40,6 +49,8 @@ def _format_version_line(meta: dict | None) -> str | None:
 
 def main() -> None:
     event = read_event()
+    if event.get("source") in _CONTEXT_RESET_SOURCES and runtime_available():
+        runtime_answer(json.dumps(event))
     workspace_root = find_workspace_root(event.get("cwd"))
     if workspace_root is None or not ix_healthy(workspace_root):
         return
