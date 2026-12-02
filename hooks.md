@@ -62,8 +62,8 @@ The five playbooks in `agents/` are reference text, kept for parity with `ix-cla
 - Never blocks the command — always advisory
 
 **Token runtime (when the installed CLI has it):**
-- For any `Bash` command that writes nothing, the hook hands Codex's event to the Ix CLI's runtime hook (`--host codex`), found with `ix capabilities` (asked once per 10 minutes, never on Windows), and prints its answer.
-- The runtime rewrites the command to run through `ix x`. That runs the same command in the same shell, keeps its exit status, and returns a shorter, equally sufficient output in place of the original: text the model was already shown collapses to a stub, test and search output is compacted, and every change names the original's file. It rewrites only when Codex runs with approvals off (`permission_mode` `bypassPermissions`), so approvals are never changed.
+- For any `Bash` command that writes nothing, the hook hands Codex's event to the Ix CLI's runtime hook (`--host codex`), found through the CLI's capabilities probe (asked once per 10 minutes, never on Windows), and prints its answer.
+- The runtime rewrites the command to run through the CLI's exec wrapper. That runs the same command in the same shell, keeps its exit status, and returns a shorter, equally sufficient output in place of the original: text the model was already shown collapses to a stub, test and search output is compacted, and every change names the original's file. It rewrites only when Codex runs with approvals off (`permission_mode` `bypassPermissions`), so approvals are never changed.
 
 **Search and read hints (off by default; `IX_CODEX_SEARCH_HINTS=1`):**
 - For `grep` and `rg` commands: extracts the search pattern, runs `ix text` + `ix locate`, injects a one-line graph-aware summary.

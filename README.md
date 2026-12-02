@@ -93,7 +93,7 @@ nothing in this repository keeps them in step with the Claude plugin's copies.
 |---------|------------|--------|
 | Codex session starts | `SessionStart` | Injects short Ix guidance: what Ix answers that grep cannot, and what an `[ix: ...]` line means |
 | User sends a prompt | `UserPromptSubmit` | Injects `ix briefing` once per 10 min if Ix Pro is available |
-| Codex runs any other `Bash` command | `PreToolUse` | With a CLI that has the token runtime: runs it through `ix x`, which returns a shorter, equally sufficient output (repeats stubbed, test and search output compacted, the original one file away). Only when approvals are off; never on Windows |
+| Codex runs any other `Bash` command | `PreToolUse` | With a CLI that has the token runtime: runs it through the CLI's exec wrapper, which returns a shorter, equally sufficient output (repeats stubbed, test and search output compacted, the original one file away). Only when approvals are off; never on Windows |
 | Codex runs `grep`/`rg` or a read-style command | `PreToolUse` | Off by default. `IX_CODEX_SEARCH_HINTS=1` adds `ix text`/`ix locate` or `ix overview`/`ix impact` summaries (they add tokens rather than save them) |
 | Codex edits files (`apply_patch`, or a shell redirect) | `PreToolUse` | Warns with `ix impact` when a touched file has a medium/high/critical blast radius |
 | Codex has edited files | `PostToolUse` | Requests the same guarded background refresh as `Stop` |

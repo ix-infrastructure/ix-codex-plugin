@@ -69,9 +69,16 @@ REJECTED_ARGV = re.compile(
 IX_CALL_RE = re.compile(r"""\[\s*["']ix["']\s*,\s*["']([a-z-]+)["']""")
 
 
+# Hook modules whose `ix` calls run only after `ix capabilities` reports the
+# feature (the token runtime); a released CLI that predates them never sees them.
+CAPABILITY_GATED = frozenset({"ix_runtime.py"})
+
+
 def ix_subcommands_in_hooks() -> set[str]:
     found: set[str] = set()
     for source in HOOKS_DIR.glob("*.py"):
+        if source.name in CAPABILITY_GATED:
+            continue
         found |= set(IX_CALL_RE.findall(source.read_text(encoding="utf-8")))
     return found
 

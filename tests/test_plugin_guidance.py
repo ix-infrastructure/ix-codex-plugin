@@ -85,7 +85,7 @@ def plugin_mentions() -> list[Mention]:
         found.extend(mentions(path.read_text(encoding="utf-8"), str(path.relative_to(REPO))))
     for path in sorted((REPO / "plugins" / "ix-memory" / "hooks").glob("*.py")):
         source = str(path.relative_to(REPO))
-        if source in CAPABILITY_GATED:
+        if path.relative_to(REPO).as_posix() in CAPABILITY_GATED:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):

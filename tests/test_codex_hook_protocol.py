@@ -431,12 +431,14 @@ class RuntimeCapabilityProbeTest(unittest.TestCase):
             second = self.common.runtime_available()
         return [first, second, calls]
 
+    @unittest.skipIf(os.name == "nt", "never asked on Windows (test_never_on_windows)")
     def test_a_cli_with_the_runtime_is_asked_once(self) -> None:
         first, second, calls = self.probe(json.dumps({"hooks": ["claude-post-edit", "auto-map", "runtime"]}))
         self.assertEqual((True, True), (first, second))
         self.assertEqual(1, len(calls))
         self.assertEqual(["capabilities", "--format", "json"], calls[0][-3:])
 
+    @unittest.skipIf(os.name == "nt", "never asked on Windows (test_never_on_windows)")
     def test_an_older_cli_reads_as_no_runtime(self) -> None:
         first, second, calls = self.probe(json.dumps({"hooks": ["claude-post-edit"]}))
         self.assertEqual((False, False), (first, second))
