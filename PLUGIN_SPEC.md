@@ -36,7 +36,7 @@ Fully operational v1.0.0 plugin. Mirrors the Claude plugin content model semanti
 **What it does today:**
 - Injects Ix operating guidance at session start via `SessionStart` hook
 - Injects session briefing at prompt time via `UserPromptSubmit` hook (Ix Pro only, once per 10 min)
-- Warns before Bash or `apply_patch` writes with the edited symbols' blast radius; with approvals off and an Ix CLI that has the token runtime, rewrites other Bash commands to run through `ix x` (shorter output in place of the original); grep/rg/read hints only with `IX_CODEX_SEARCH_HINTS=1`
+- Warns before Bash or `apply_patch` writes with the edited symbols' blast radius; with approvals off and an Ix CLI that has the token runtime, rewrites other Bash commands to run through the runtime (shorter output in place of the original); grep/rg/read hints only with `IX_CODEX_SEARCH_HINTS=1`
 - Runs `ix map` async at session end via `Stop` hook (full graph refresh)
 
 **What is NOT wired (gaps vs Claude plugin):**
