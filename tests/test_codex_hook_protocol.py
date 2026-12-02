@@ -218,10 +218,22 @@ class HookOutputProtocolTest(unittest.TestCase):
         self.cwd = self.tmp / "project"
         self.cwd.mkdir()
 
-    def run_hook(self, name: str, event: dict) -> tuple[str, StrictIx]:
+    def run_hook(self, name: str, event: dict, patches: dict | None = None) -> tuple[str, StrictIx]:
         common, hook = _load(name, self.tmp / "state")
         ix = StrictIx(common.run_command)
         stdout = io.StringIO()
+        self.mocks = {}
+        # The token runtime is a separate path, off unless a test turns it on.
+        patches = {"runtime_available": False, **(patches or {})}
+        with contextlib.ExitStack() as stack:
+            for fn, value in patches.items():
+                self.mocks[fn] = stack.enter_context(patch_everywhere(common, fn, return_value=value))
+                # The hook's own `from common import` binding, too.
+                if hasattr(hook, fn):
+                    stack.enter_context(patch.object(hook, fn, self.mocks[fn]))
+            return self._run_patched(common, hook, ix, stdout, event)
+
+    def _run_patched(self, common, hook, ix, stdout, event: dict) -> tuple[str, StrictIx]:
         with patch_everywhere(common, "ix_available", return_value=True), patch_everywhere(
             common, "run_command", side_effect=ix
         ), patch_everywhere(common, "spawn_background_ix_map", return_value=True), patch.object(
@@ -247,17 +259,42 @@ class HookOutputProtocolTest(unittest.TestCase):
         self.assert_valid("UserPromptSubmit", stdout)
         self.assertIn("[ix] Session briefing", model_context_of("UserPromptSubmit", stdout) or "")
 
-    def test_bash_search_interception_reaches_the_model(self) -> None:
+    def test_bash_search_interception_reaches_the_model_when_opted_in(self) -> None:
         """Fails on the old `{"systemMessage": ...}` output."""
-        stdout, _ = self.run_hook(
-            "pre_tool_use",
-            {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run src"}},
-        )
+        with patch.dict(os.environ, {"IX_CODEX_SEARCH_HINTS": "1"}):
+            stdout, _ = self.run_hook(
+                "pre_tool_use",
+                {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run src"}},
+            )
         payload = self.assert_valid("PreToolUse", stdout)
         self.assertNotIn("systemMessage", payload)
         context = model_context_of("PreToolUse", stdout)
         self.assertIsNotNone(context, "the interception never reaches the model")
         self.assertIn("[ix] bash grep intercepted for 'run'", context)
+
+    def test_a_search_adds_nothing_by_default(self) -> None:
+        """The hints were appended to the grep output the model already gets."""
+        with patch.dict(os.environ, {"IX_CODEX_SEARCH_HINTS": ""}):
+            stdout, ix = self.run_hook(
+                "pre_tool_use",
+                {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run src"}},
+            )
+        self.assertEqual("", stdout)
+        self.assertFalse([c for c in ix.calls if c[0] in {"text", "locate", "overview", "inventory"}])
+
+    def test_bash_goes_to_the_token_runtime_when_the_cli_has_it(self) -> None:
+        rewrite = json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "allow",
+            "updatedInput": {"command": "ix x --session s -- 'rg run src'"},
+        }})
+        stdout, _ = self.run_hook(
+            "pre_tool_use",
+            {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run src"}},
+            {"runtime_available": True, "runtime_answer": rewrite},
+        )
+        self.assertEqual(rewrite, stdout.strip())
+        sent = json.loads(self.mocks["runtime_answer"].call_args.args[0])
+        self.assertEqual("rg run src", sent["tool_input"]["command"])
 
     def test_bash_write_warning_reaches_the_model(self) -> None:
         stdout, ix = self.run_hook(
@@ -332,7 +369,11 @@ class PreToolUseClassifiesFirstTest(unittest.TestCase):
             "tool_input": {"command": command},
         }
         no_process = AssertionError("the hook started a process")
-        with patch_everywhere(self.common, "ix_available", return_value=True), patch_everywhere(
+        # The token runtime's capability probe is a process too, made once per
+        # TTL; here the installed CLI has no runtime and that answer is cached.
+        with patch_everywhere(self.common, "runtime_available", return_value=False), patch.object(
+            self.hook, "runtime_available", return_value=False
+        ), patch_everywhere(self.common, "ix_available", return_value=True), patch_everywhere(
             self.common, "run_command"
         ) as run_command, patch.object(subprocess, "run", side_effect=no_process), patch.object(
             subprocess, "Popen", side_effect=no_process
@@ -349,18 +390,63 @@ class PreToolUseClassifiesFirstTest(unittest.TestCase):
                 self.assertEqual("", stdout)
                 run_command.assert_not_called()
 
-    def test_writes_searches_and_reads_still_resolve_root_and_health(self) -> None:
-        for tool_name, command in (
-            ("Bash", "echo x > src/core.py"),
-            ("Bash", "rg run src"),
-            ("Bash", "cat src/core.py"),
-            ("apply_patch", PATCH),
-        ):
+    def test_writes_still_resolve_root_and_health(self) -> None:
+        for tool_name, command in (("Bash", "echo x > src/core.py"), ("apply_patch", PATCH)):
             with self.subTest(tool=tool_name, command=command):
                 _, run_command = self.run_hook(tool_name, command)
                 argvs = [call.args[0] for call in run_command.call_args_list]
                 self.assertEqual("git", argvs[0][0], argvs)
                 self.assertIn("rev-parse", argvs[0])
+
+    def test_searches_and_reads_resolve_root_only_when_hints_are_on(self) -> None:
+        for tool_name, command in (("Bash", "rg run src"), ("Bash", "cat src/core.py")):
+            with self.subTest(tool=tool_name, command=command):
+                with patch.dict(os.environ, {"IX_CODEX_SEARCH_HINTS": ""}):
+                    stdout, run_command = self.run_hook(tool_name, command)
+                self.assertEqual("", stdout)
+                run_command.assert_not_called()
+                with patch.dict(os.environ, {"IX_CODEX_SEARCH_HINTS": "1"}):
+                    _, run_command = self.run_hook(tool_name, command)
+                argvs = [call.args[0] for call in run_command.call_args_list]
+                self.assertEqual("git", argvs[0][0], argvs)
+
+
+class RuntimeCapabilityProbeTest(unittest.TestCase):
+    """`ix capabilities` is asked at most once per TTL, never on Windows."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.common, _ = _load("pre_tool_use", Path(tmp.name) / "state")
+
+    def probe(self, stdout: str) -> list:
+        calls = []
+
+        def run(argv, **_):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout, "")
+
+        with patch_everywhere(self.common, "ix_available", return_value=True), patch.object(subprocess, "run", side_effect=run):
+            first = self.common.runtime_available()
+            second = self.common.runtime_available()
+        return [first, second, calls]
+
+    def test_a_cli_with_the_runtime_is_asked_once(self) -> None:
+        first, second, calls = self.probe(json.dumps({"hooks": ["claude-post-edit", "auto-map", "runtime"]}))
+        self.assertEqual((True, True), (first, second))
+        self.assertEqual(1, len(calls))
+        self.assertEqual(["capabilities", "--format", "json"], calls[0][-3:])
+
+    def test_an_older_cli_reads_as_no_runtime(self) -> None:
+        first, second, calls = self.probe(json.dumps({"hooks": ["claude-post-edit"]}))
+        self.assertEqual((False, False), (first, second))
+        self.assertEqual(1, len(calls))
+
+    def test_never_on_windows(self) -> None:
+        with patch.object(os, "name", "nt"):
+            first, _, calls = self.probe("{}")
+        self.assertFalse(first)
+        self.assertEqual([], calls)
 
 
 class ApplyPatchParsingTest(unittest.TestCase):

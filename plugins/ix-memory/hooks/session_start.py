@@ -14,13 +14,12 @@ from common import (
 
 _STATIC_GUIDANCE = "\n".join([
     "Ix Memory is available in this workspace.",
-    "Before rg/grep for symbols, run `ix locate <symbol>` or `ix search <term>`.",
-    "Run `ix callers <symbol>` and `ix impact <symbol>` before editing a symbol.",
-    "Ambiguous? Retry with `--pick N`, `--path <path>`, or `--kind <kind>`.",
-    "Not found means a new or misspelled symbol: search a partial name, then rg for symbols you just wrote.",
-    "Skills (never shell commands): $ix-understand, $ix-investigate, $ix-impact before edits, "
+    "Use it for what grep cannot answer: `ix callers <symbol>` (who calls it), "
+    "`ix impact <symbol>` (what breaks if it changes), `ix read <symbol>` (one definition).",
+    "Ambiguous? Retry with `--path <path>` or `--kind <kind>`.",
+    "Lines marked [ix: ...] were shortened: they name the full output's file; read it when you need the rest.",
+    "Skills (never shell commands): $ix-understand, $ix-investigate, $ix-impact, "
     "$ix-debug, $ix-architecture, $ix-docs, $ix-plan.",
-    "Read symbols with `ix read <symbol>`. Stop when answered; label graph facts vs inferences.",
 ])
 
 

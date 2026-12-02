@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import json
+import os
+
 from common import (
     APPLY_PATCH_TOOL,
     build_read_message,
@@ -17,8 +20,22 @@ from common import (
     MIN_SEARCH_PATTERN_LENGTH,
     model_context,
     read_event,
+    runtime_answer,
+    runtime_available,
     skip_read_path,
 )
+
+
+def _search_hints_on() -> bool:
+    """Opt back in to the old search and read hints (IX_CODEX_SEARCH_HINTS=1).
+
+    Off by default. They appended Ix's answers to the output of the very grep or
+    cat the model ran, so the model read both: on lotta's benchmarks the Ix arm
+    used 1.26x the tokens of plain Codex, and 64% of Ix answers were followed by
+    a read of the same file anyway. The token runtime replaces results instead
+    of adding to them.
+    """
+    return os.environ.get("IX_CODEX_SEARCH_HINTS", "") == "1"
 
 
 def main() -> None:
@@ -34,8 +51,17 @@ def main() -> None:
     # must not pay for `git rev-parse` or a slow `ix status`. The classifiers
     # are pure string functions.
     write_paths = files_written(event)
+    # A Bash command that writes nothing: the token runtime's, when the CLI has
+    # it. It rewrites the command to run through `ix x`, which returns a shorter
+    # output in place of the original; it decides itself whether it may.
+    if not write_paths and event.get("tool_name") != APPLY_PATCH_TOOL and runtime_available():
+        answer = runtime_answer(json.dumps(event))
+        if answer:
+            print(answer)
+        return
+
     pattern = file_path = None
-    if not write_paths and event.get("tool_name") != APPLY_PATCH_TOOL:
+    if not write_paths and event.get("tool_name") != APPLY_PATCH_TOOL and _search_hints_on():
         # Search and read interception are about shell commands; a patch that
         # names no file has nothing for them to look at.
         pattern = extract_search_pattern(command)

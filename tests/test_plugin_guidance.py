@@ -70,6 +70,12 @@ def mentions(text: str, source: str) -> list[Mention]:
     return found
 
 
+# Hook modules whose `ix` invocations run only after `ix capabilities` says the
+# installed CLI has them (the token runtime). A released CLI that predates them
+# never sees those calls, so they are not held to its --help.
+CAPABILITY_GATED = frozenset({"plugins/ix-memory/hooks/ix_runtime.py"})
+
+
 def plugin_mentions() -> list[Mention]:
     paths = [REPO / name for name in ("AGENTS.md", "README.md", "hooks.md", "PLUGIN_SPEC.md")]
     paths += sorted((REPO / "agents").glob("*.md"))
@@ -79,6 +85,8 @@ def plugin_mentions() -> list[Mention]:
         found.extend(mentions(path.read_text(encoding="utf-8"), str(path.relative_to(REPO))))
     for path in sorted((REPO / "plugins" / "ix-memory" / "hooks").glob("*.py")):
         source = str(path.relative_to(REPO))
+        if source in CAPABILITY_GATED:
+            continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -136,13 +144,18 @@ class PluginGuidanceTest(unittest.TestCase):
     def test_static_guidance_is_under_600_bytes(self) -> None:
         self.assertLess(len(static_guidance().encode("utf-8")), 600)
 
-    def test_static_guidance_has_triggers_and_recovery(self) -> None:
+    def test_static_guidance_points_at_what_grep_cannot_answer(self) -> None:
         text = static_guidance()
-        for trigger in ("ix locate", "ix search", "rg", "grep", "ix callers", "ix impact",
-                        "before editing", "--pick", "--path", "--kind", "partial name",
-                        "new or misspelled", "symbols you just wrote", "$ix-impact before edits"):
+        for trigger in ("ix callers", "ix impact", "ix read", "--path", "--kind", "[ix: ...]"):
             with self.subTest(trigger=trigger):
                 self.assertIn(trigger, text)
+
+    def test_static_guidance_never_asks_for_calls_on_top_of_grep(self) -> None:
+        """Telling the agent to run ix before every grep and edit added turns, not savings."""
+        text = static_guidance().lower()
+        for additive in ("before rg", "before grep", "before editing", "before edits", "over shell grep"):
+            with self.subTest(phrase=additive):
+                self.assertNotIn(additive, text)
 
     def test_static_guidance_names_the_workflow_skills(self) -> None:
         text = static_guidance()
@@ -178,6 +191,14 @@ class PluginGuidanceTest(unittest.TestCase):
         self.assertTrue(result[0].forbidden)
         self.assertEqual(frozenset({"--limit"}), result[0].flags)
         self.assertEqual([frozenset({"--path"})] * 2, [item.flags for item in result[1:]])
+
+    def test_capability_gated_calls_are_behind_the_capability_check(self) -> None:
+        """An `ix` call exempted above must sit behind `ix capabilities`."""
+        for source in CAPABILITY_GATED:
+            text = (REPO / source).read_text(encoding="utf-8")
+            with self.subTest(source=source):
+                self.assertIn('"capabilities"', text)
+                self.assertIn("def runtime_available", text)
 
     def test_planned_cli_commands_are_only_named_as_missing(self) -> None:
         # The released CLI has no `ix hook` yet. CliHelpContract runs every

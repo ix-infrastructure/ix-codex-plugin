@@ -140,7 +140,7 @@ Included playbooks:
 The Codex hook bundle mirrors the Claude plugin where Codex exposes an equivalent event:
 - `SessionStart` injects Ix operating guidance
 - `UserPromptSubmit` injects the Ix Pro briefing once per 10 minutes
-- `PreToolUse` for `Bash` front-runs `grep`/`rg` and read-style shell commands with Ix context, and for `Bash` writes and `apply_patch` edits warns about high-impact files
+- `PreToolUse` for `Bash` hands commands to the Ix token runtime when the CLI has it (replacing output, never adding to it), and for `Bash` writes and `apply_patch` edits warns about high-impact files; the old search/read hints are opt-in (`IX_CODEX_SEARCH_HINTS=1`)
 - `Stop` (and `PostToolUse` after a detected write) refreshes an already-mapped git repository in the background — `ix map <root> --silent`, never `$HOME`, debounced per repository
 
 Current Codex limitations:
@@ -163,7 +163,8 @@ plugins/ix-memory/
     ix_*.py                     - shared helpers, one module per concern (state, process, lookup, parsing, auto-map, once-per-event)
     session_start.py            - startup guidance
     user_prompt_submit.py       - Ix Pro briefing injection
-    pre_tool_use.py             - Bash search/read interception, pre-edit impact warning
+    pre_tool_use.py             - token runtime hand-off, pre-edit impact warning, opt-in search/read hints
+    ix_runtime.py               - token runtime capability probe and hand-off
     post_tool_use.py            - post-edit background refresh
     stop.py                     - background graph refresh
     _launch.py                  - Windows launcher for the --hooks install

@@ -260,7 +260,9 @@ class RealIxContract(unittest.TestCase):
         self.assertNotIn("has no --force", output)
         self.assertIn("the Codex CLI (`codex`) is not on PATH", result.stdout, result.stdout)
 
-    def run_hook(self, hooks: dict, event: str, payload: dict, state: Path) -> subprocess.CompletedProcess[str]:
+    def run_hook(
+        self, hooks: dict, event: str, payload: dict, state: Path, extra_env: dict | None = None
+    ) -> subprocess.CompletedProcess[str]:
         """Run the command hooks.json registers for `event`, the way Codex does."""
         command = hooks["hooks"][event][0]["hooks"][0]["command"]
         return subprocess.run(
@@ -268,7 +270,7 @@ class RealIxContract(unittest.TestCase):
             shell=True,
             input=json.dumps({"cwd": str(self.repo), "session_id": "real-ix", "hook_event_name": event, **payload}),
             cwd=self.repo,
-            env=self.host_env(state),
+            env={**self.host_env(state), **(extra_env or {})},
             capture_output=True,
             text=True,
             timeout=60,
@@ -312,6 +314,8 @@ class RealIxContract(unittest.TestCase):
             hooks, "PreToolUse",
             {"tool_name": "Bash", "tool_input": {"command": "rg frobnicate_widget"}},
             state,
+            # Off by default since the hints added to the grep output instead of replacing it.
+            {"IX_CODEX_SEARCH_HINTS": "1"},
         )
         payload = self.assert_protocol("PreToolUse", result)
         self.assertIsNotNone(payload, f"no interception; stderr: {result.stderr}")
