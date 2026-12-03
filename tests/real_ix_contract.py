@@ -69,9 +69,16 @@ REJECTED_ARGV = re.compile(
 IX_CALL_RE = re.compile(r"""\[\s*["']ix["']\s*,\s*["']([a-z-]+)["']""")
 
 
+# Hook modules whose `ix` calls run only after `ix capabilities` reports the
+# feature (the token runtime); a released CLI that predates them never sees them.
+CAPABILITY_GATED = frozenset({"ix_runtime.py"})
+
+
 def ix_subcommands_in_hooks() -> set[str]:
     found: set[str] = set()
     for source in HOOKS_DIR.glob("*.py"):
+        if source.name in CAPABILITY_GATED:
+            continue
         found |= set(IX_CALL_RE.findall(source.read_text(encoding="utf-8")))
     return found
 
@@ -260,7 +267,9 @@ class RealIxContract(unittest.TestCase):
         self.assertNotIn("has no --force", output)
         self.assertIn("the Codex CLI (`codex`) is not on PATH", result.stdout, result.stdout)
 
-    def run_hook(self, hooks: dict, event: str, payload: dict, state: Path) -> subprocess.CompletedProcess[str]:
+    def run_hook(
+        self, hooks: dict, event: str, payload: dict, state: Path, extra_env: dict | None = None
+    ) -> subprocess.CompletedProcess[str]:
         """Run the command hooks.json registers for `event`, the way Codex does."""
         command = hooks["hooks"][event][0]["hooks"][0]["command"]
         return subprocess.run(
@@ -268,7 +277,7 @@ class RealIxContract(unittest.TestCase):
             shell=True,
             input=json.dumps({"cwd": str(self.repo), "session_id": "real-ix", "hook_event_name": event, **payload}),
             cwd=self.repo,
-            env=self.host_env(state),
+            env={**self.host_env(state), **(extra_env or {})},
             capture_output=True,
             text=True,
             timeout=60,
@@ -292,9 +301,11 @@ class RealIxContract(unittest.TestCase):
             "PreToolUse": {"tool_name": "Bash", "tool_input": {"command": "rg frobnicate_widget"}},
             "PostToolUse": {"tool_name": "Bash", "tool_input": {"command": "echo hi > out.txt"}},
         }
+        # The hint switches on, so each hook gets as far as asking ix whether it is healthy.
+        switches = {"IX_CODEX_HINTS": "1", "IX_CODEX_SEARCH_HINTS": "1"}
         for event, extra in events.items():
             with self.subTest(event=event):
-                payload = self.assert_protocol(event, self.run_hook(hooks, event, extra, state))
+                payload = self.assert_protocol(event, self.run_hook(hooks, event, extra, state, switches))
                 self.assertIsNone(payload, f"{event} spoke although ix is not healthy")
         self.assertTrue((state / "ix-codex-plugin" / "ix-status.json").is_file(), "the hooks never ran")
         stop = self.assert_protocol("Stop", self.run_hook(hooks, "Stop", {}, state))
@@ -312,6 +323,8 @@ class RealIxContract(unittest.TestCase):
             hooks, "PreToolUse",
             {"tool_name": "Bash", "tool_input": {"command": "rg frobnicate_widget"}},
             state,
+            # Off by default since the hints added to the grep output instead of replacing it.
+            {"IX_CODEX_SEARCH_HINTS": "1"},
         )
         payload = self.assert_protocol("PreToolUse", result)
         self.assertIsNotNone(payload, f"no interception; stderr: {result.stderr}")

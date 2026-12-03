@@ -50,3 +50,4 @@ def point_caches_at(common, cache_dir: Path) -> None:
     set_everywhere(common, "STATUS_CACHE_PATH", cache_dir / "ix-status.json")
     set_everywhere(common, "PRO_CACHE_PATH", cache_dir / "ix-pro.json")
     set_everywhere(common, "BRIEFING_CACHE_PATH", cache_dir / "ix-briefing.txt")
+    set_everywhere(common, "RUNTIME_CACHE_PATH", cache_dir / "ix-runtime.json")

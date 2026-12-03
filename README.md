@@ -13,7 +13,7 @@ This repo now mirrors the `ix-claude-plugin` content model as closely as Codex c
 - Codex-specific helper skills for routing and onboarding
 - the same graph-first operating guidance
 - the same agent playbooks, shipped here as reusable docs under `agents/`
-- hook behavior that front-runs shell search/read actions with Ix context
+- hooks that add nothing to what the model reads by default beyond a short session-start note, and keep the graph current in the background; pre-edit blast-radius warnings and the Ix Pro briefing (`IX_CODEX_HINTS=1`), search/read hints (`IX_CODEX_SEARCH_HINTS=1`) and the token runtime (`IX_CODEX_RUNTIME=1`) are opt-in
 
 Codex runtime limitation:
 - Codex does not currently expose Claude-style hook matchers for `Grep`, `Glob`, or `Read`, or the Claude plugin manifest format. File edits are hooked through Codex's `apply_patch` tool.
@@ -25,7 +25,7 @@ Codex runtime limitation:
 - `python3` in PATH for the installer and hook scripts
 - `ripgrep` (`rg`) is recommended
 
-Ix Pro is optional. If present, the `UserPromptSubmit` hook injects the Ix session briefing once per 10 minutes, matching the Claude plugin behavior.
+Ix Pro is optional. If present and `IX_CODEX_HINTS=1` is set, the `UserPromptSubmit` hook injects the Ix session briefing once per 10 minutes, matching the Claude plugin (where it is `IX_CLAUDE_HINTS=on`).
 
 ## Skills
 
@@ -91,11 +91,11 @@ nothing in this repository keeps them in step with the Claude plugin's copies.
 
 | Trigger | Codex hook | Effect |
 |---------|------------|--------|
-| Codex session starts | `SessionStart` | Injects Ix operating guidance and the graph-first rules |
-| User sends a prompt | `UserPromptSubmit` | Injects `ix briefing` once per 10 min if Ix Pro is available |
-| Codex runs `Bash` with `grep`/`rg` | `PreToolUse` | Front-runs with `ix text` plus `ix locate` and injects a concise summary |
-| Codex runs `Bash` with read-style commands (`cat`, `sed`, `head`, `tail`, `awk`) | `PreToolUse` | Front-runs with `ix inventory`, `ix overview`, and `ix impact` for the target file |
-| Codex edits files (`apply_patch`, or a shell redirect) | `PreToolUse` | Warns with `ix impact` when a touched file has a medium/high/critical blast radius |
+| Codex session starts | `SessionStart` | Injects short Ix guidance: what Ix answers that grep cannot (with the token runtime on, also what an `[ix: ...]` line means) |
+| User sends a prompt | `UserPromptSubmit` | Off by default. `IX_CODEX_HINTS=1`: injects `ix briefing` once per 10 min if Ix Pro is available |
+| Codex runs any other `Bash` command | `PreToolUse` | Off by default. `IX_CODEX_RUNTIME=1`, with a CLI that has the token runtime: runs it through the CLI's exec wrapper, which returns a shorter, equally sufficient output (repeats stubbed, test and search output compacted, the original one file away). Only when approvals are off; never on Windows |
+| Codex runs `grep`/`rg` or a read-style command | `PreToolUse` | Off by default. `IX_CODEX_SEARCH_HINTS=1` adds `ix text`/`ix locate` or `ix overview`/`ix impact` summaries (they add tokens rather than save them) |
+| Codex edits files (`apply_patch`, or a shell redirect) | `PreToolUse` | Off by default. `IX_CODEX_HINTS=1`: warns with `ix impact` when a touched file has a medium/high/critical blast radius |
 | Codex has edited files | `PostToolUse` | Requests the same guarded background refresh as `Stop` |
 | Codex finishes responding | `Stop` | Refreshes the graph in the background (`ix map <root> --silent`) — only for an already-mapped git repository, never `$HOME`, at most once per 2 minutes per repository |
 
@@ -105,6 +105,8 @@ Unsupported Claude-only hook points today:
 - `Read`
 
 All hook text meant for the model is returned as `hookSpecificOutput.additionalContext`, the only channel Codex adds to the model's input.
+
+The opt-in hooks are off by default. In paired benchmark runs on real tasks (same model and effort, same quality of work), Codex with the plugin's added hints read more input tokens than plain Codex, and with the token runtime it made more model requests and cost more. The write-time warnings and the briefing are text of the same kind, on every edit and every briefing interval, with no measured gain in quality. Off, a hook starts no process for them: no `git`, no `ix`, not even the runtime's capability probe. Set a switch in the environment Codex starts in, e.g. `export IX_CODEX_HINTS=1`.
 
 ### Hook trust
 

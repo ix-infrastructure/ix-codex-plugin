@@ -69,6 +69,7 @@ _MODULE_NAMES = (
     "ix_summaries",
     "ix_messages",
     "ix_automap",
+    "ix_runtime",
 )
 
 

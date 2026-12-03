@@ -210,6 +210,19 @@ class StrictIx:
         return subprocess.CompletedProcess(argv, 0, json.dumps(out), "")
 
 
+# The switches that turn on what the hooks add to the model's input. Unset for
+# every test below unless the test sets one, whatever the developer's shell has.
+OPT_IN_SWITCHES = ("IX_CODEX_HINTS", "IX_CODEX_RUNTIME", "IX_CODEX_SEARCH_HINTS")
+
+
+def _defaults_only(test: unittest.TestCase) -> None:
+    env = patch.dict(os.environ)
+    env.start()
+    test.addCleanup(env.stop)
+    for name in OPT_IN_SWITCHES:
+        os.environ.pop(name, None)
+
+
 class HookOutputProtocolTest(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -217,11 +230,24 @@ class HookOutputProtocolTest(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.cwd = self.tmp / "project"
         self.cwd.mkdir()
+        _defaults_only(self)
 
-    def run_hook(self, name: str, event: dict) -> tuple[str, StrictIx]:
+    def run_hook(self, name: str, event: dict, patches: dict | None = None) -> tuple[str, StrictIx]:
         common, hook = _load(name, self.tmp / "state")
         ix = StrictIx(common.run_command)
         stdout = io.StringIO()
+        self.mocks = {}
+        # The token runtime is a separate path, off unless a test turns it on.
+        patches = {"runtime_available": False, **(patches or {})}
+        with contextlib.ExitStack() as stack:
+            for fn, value in patches.items():
+                self.mocks[fn] = stack.enter_context(patch_everywhere(common, fn, return_value=value))
+                # The hook's own `from common import` binding, too.
+                if hasattr(hook, fn):
+                    stack.enter_context(patch.object(hook, fn, self.mocks[fn]))
+            return self._run_patched(common, hook, ix, stdout, event)
+
+    def _run_patched(self, common, hook, ix, stdout, event: dict) -> tuple[str, StrictIx]:
         with patch_everywhere(common, "ix_available", return_value=True), patch_everywhere(
             common, "run_command", side_effect=ix
         ), patch_everywhere(common, "spawn_background_ix_map", return_value=True), patch.object(
@@ -240,39 +266,177 @@ class HookOutputProtocolTest(unittest.TestCase):
     def test_session_start_guidance_reaches_the_model(self) -> None:
         stdout, _ = self.run_hook("session_start", {"hook_event_name": "SessionStart", "source": "startup"})
         self.assert_valid("SessionStart", stdout)
-        self.assertIn("Ix Memory is available", model_context_of("SessionStart", stdout) or "")
+        context = model_context_of("SessionStart", stdout) or ""
+        self.assertIn("Ix Memory is available", context)
+        # Only the token runtime prints [ix: ...] lines, and it is off.
+        self.assertNotIn("[ix: ...]", context)
 
-    def test_user_prompt_briefing_reaches_the_model(self) -> None:
-        stdout, _ = self.run_hook("user_prompt_submit", {"hook_event_name": "UserPromptSubmit", "prompt": "hi"})
+    def test_session_start_explains_the_runtime_lines_when_it_is_on(self) -> None:
+        with patch.dict(os.environ, {"IX_CODEX_RUNTIME": "1"}):
+            stdout, _ = self.run_hook("session_start", {"hook_event_name": "SessionStart", "source": "startup"})
+        self.assert_valid("SessionStart", stdout)
+        self.assertIn("Lines marked [ix: ...] were shortened", model_context_of("SessionStart", stdout) or "")
+
+    def test_user_prompt_briefing_reaches_the_model_when_opted_in(self) -> None:
+        with patch.dict(os.environ, {"IX_CODEX_HINTS": "1"}):
+            stdout, _ = self.run_hook("user_prompt_submit", {"hook_event_name": "UserPromptSubmit", "prompt": "hi"})
         self.assert_valid("UserPromptSubmit", stdout)
         self.assertIn("[ix] Session briefing", model_context_of("UserPromptSubmit", stdout) or "")
 
-    def test_bash_search_interception_reaches_the_model(self) -> None:
+    def test_the_briefing_adds_nothing_by_default(self) -> None:
+        """Off, the prompt hook prints nothing and asks ix nothing, Pro or not."""
+        for value in ("", "0"):
+            with self.subTest(IX_CODEX_HINTS=value), patch.dict(os.environ, {"IX_CODEX_HINTS": value}):
+                stdout, ix = self.run_hook(
+                    "user_prompt_submit", {"hook_event_name": "UserPromptSubmit", "prompt": "hi"}
+                )
+                self.assertEqual("", stdout)
+                self.assertEqual([], ix.calls)
+
+    def test_bash_search_interception_reaches_the_model_when_opted_in(self) -> None:
         """Fails on the old `{"systemMessage": ...}` output."""
-        stdout, _ = self.run_hook(
-            "pre_tool_use",
-            {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run src"}},
-        )
+        with patch.dict(os.environ, {"IX_CODEX_SEARCH_HINTS": "1"}):
+            stdout, _ = self.run_hook(
+                "pre_tool_use",
+                {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run src"}},
+            )
         payload = self.assert_valid("PreToolUse", stdout)
         self.assertNotIn("systemMessage", payload)
         context = model_context_of("PreToolUse", stdout)
         self.assertIsNotNone(context, "the interception never reaches the model")
         self.assertIn("[ix] bash grep intercepted for 'run'", context)
 
-    def test_bash_write_warning_reaches_the_model(self) -> None:
-        stdout, ix = self.run_hook(
-            "pre_tool_use",
-            {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "echo x > src/core.py"}},
-        )
+    def test_a_search_adds_nothing_by_default(self) -> None:
+        """The hints were appended to the grep output the model already gets."""
+        with patch.dict(os.environ, {"IX_CODEX_SEARCH_HINTS": ""}):
+            stdout, ix = self.run_hook(
+                "pre_tool_use",
+                {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run src"}},
+            )
+        self.assertEqual("", stdout)
+        self.assertFalse([c for c in ix.calls if c[0] in {"text", "locate", "overview", "inventory"}])
+
+    REWRITE = json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "allow",
+        "updatedInput": {"command": "ix x --session s -- 'rg run src'"},
+    }})
+
+    def test_bash_goes_to_the_token_runtime_when_asked_and_the_cli_has_it(self) -> None:
+        with patch.dict(os.environ, {"IX_CODEX_RUNTIME": "1"}):
+            stdout, _ = self.run_hook(
+                "pre_tool_use",
+                {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run src"},
+                 "permission_mode": "bypassPermissions"},
+                {"runtime_available": True, "runtime_answer": self.REWRITE},
+            )
+        self.assertEqual(self.REWRITE, stdout.strip())
+        sent = json.loads(self.mocks["runtime_answer"].call_args.args[0])
+        self.assertEqual("rg run src", sent["tool_input"]["command"])
+
+    def test_the_token_runtime_is_off_by_default(self) -> None:
+        """A CLI with the runtime and approvals off: still nothing, unless asked for."""
+        for value in ("", "0"):
+            with self.subTest(IX_CODEX_RUNTIME=value), patch.dict(os.environ, {"IX_CODEX_RUNTIME": value}):
+                stdout, ix = self.run_hook(
+                    "pre_tool_use",
+                    {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run src"},
+                     "permission_mode": "bypassPermissions"},
+                    {"runtime_available": True, "runtime_answer": self.REWRITE},
+                )
+                self.assertEqual("", stdout)
+                self.assertEqual([], ix.calls)
+                self.mocks["runtime_available"].assert_not_called()
+                self.mocks["runtime_answer"].assert_not_called()
+
+    def test_the_runtime_is_not_asked_when_approvals_are_on(self) -> None:
+        # The runtime rewrites only with approvals off; asking in any other mode
+        # starts a process for nothing on every Bash call.
+        with patch.dict(os.environ, {"IX_CODEX_RUNTIME": "1"}):
+            stdout, _ = self.run_hook(
+                "pre_tool_use",
+                {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run src"},
+                 "permission_mode": "default"},
+                {"runtime_available": True, "runtime_answer": None},
+            )
+        self.assertEqual("", stdout)
+        self.mocks["runtime_available"].assert_not_called()
+        self.mocks["runtime_answer"].assert_not_called()
+
+    def test_search_hints_still_apply_when_the_runtime_declines(self) -> None:
+        with patch.dict(os.environ, {"IX_CODEX_SEARCH_HINTS": "1", "IX_CODEX_RUNTIME": "1"}):
+            stdout, _ = self.run_hook(
+                "pre_tool_use",
+                {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg run_hook src"},
+                 "permission_mode": "bypassPermissions"},
+                {"runtime_available": True, "runtime_answer": None},
+            )
+        self.mocks["runtime_answer"].assert_called_once()
+        self.assertIn("[ix] bash grep intercepted for 'run_hook'", model_context_of("PreToolUse", stdout) or "")
+
+    def test_a_compacted_session_makes_the_runtime_forget(self) -> None:
+        for source, forwarded in (("compact", True), ("clear", True), ("startup", False), ("resume", False)):
+            with patch.dict(os.environ, {"IX_CODEX_RUNTIME": "1"}):
+                self.run_hook(
+                    "session_start",
+                    {"hook_event_name": "SessionStart", "source": source, "session_id": "s1", "cwd": str(REPO)},
+                    {"runtime_available": True, "runtime_answer": None},
+                )
+            self.assertEqual(forwarded, self.mocks["runtime_answer"].called, source)
+            if forwarded:
+                self.assertEqual(source, json.loads(self.mocks["runtime_answer"].call_args.args[0])["source"])
+
+    def test_a_compacted_session_asks_no_runtime_by_default(self) -> None:
+        for source in ("compact", "clear"):
+            self.run_hook(
+                "session_start",
+                {"hook_event_name": "SessionStart", "source": source, "session_id": "s1", "cwd": str(REPO)},
+                {"runtime_available": True, "runtime_answer": None},
+            )
+            self.mocks["runtime_available"].assert_not_called()
+            self.mocks["runtime_answer"].assert_not_called()
+
+    def test_a_write_adds_nothing_by_default(self) -> None:
+        """The impact warning was text on every edit; off, a write asks ix nothing."""
+        for tool_name, command in (("Bash", "echo x > src/core.py"), ("apply_patch", PATCH)):
+            for value in ("", "0"):
+                with self.subTest(tool=tool_name, IX_CODEX_HINTS=value), patch.dict(
+                    os.environ, {"IX_CODEX_HINTS": value}
+                ):
+                    stdout, ix = self.run_hook(
+                        "pre_tool_use",
+                        {"hook_event_name": "PreToolUse", "tool_name": tool_name, "tool_input": {"command": command}},
+                    )
+                    self.assertEqual("", stdout)
+                    self.assertEqual([], ix.calls)
+
+    def test_a_write_is_never_handed_to_the_runtime(self) -> None:
+        """Hints off and the runtime on: a write still goes nowhere near it."""
+        with patch.dict(os.environ, {"IX_CODEX_RUNTIME": "1"}):
+            stdout, _ = self.run_hook(
+                "pre_tool_use",
+                {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "echo x > src/core.py"},
+                 "permission_mode": "bypassPermissions"},
+                {"runtime_available": True, "runtime_answer": self.REWRITE},
+            )
+        self.assertEqual("", stdout)
+        self.mocks["runtime_answer"].assert_not_called()
+
+    def test_bash_write_warning_reaches_the_model_when_opted_in(self) -> None:
+        with patch.dict(os.environ, {"IX_CODEX_HINTS": "1"}):
+            stdout, ix = self.run_hook(
+                "pre_tool_use",
+                {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "echo x > src/core.py"}},
+            )
         self.assert_valid("PreToolUse", stdout)
         self.assertIn("HIGH-RISK EDIT — core.py", model_context_of("PreToolUse", stdout) or "")
         self.assertIn(["impact", "src/core.py", "--format", "json"], ix.calls)
 
-    def test_apply_patch_edit_warning_reaches_the_model(self) -> None:
-        stdout, ix = self.run_hook(
-            "pre_tool_use",
-            {"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "tool_input": {"command": PATCH}},
-        )
+    def test_apply_patch_edit_warning_reaches_the_model_when_opted_in(self) -> None:
+        with patch.dict(os.environ, {"IX_CODEX_HINTS": "1"}):
+            stdout, ix = self.run_hook(
+                "pre_tool_use",
+                {"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "tool_input": {"command": PATCH}},
+            )
         self.assert_valid("PreToolUse", stdout)
         context = model_context_of("PreToolUse", stdout) or ""
         self.assertIn("HIGH-RISK EDIT — core.py", context)
@@ -322,23 +486,31 @@ class PreToolUseClassifiesFirstTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.common, self.hook = _load("pre_tool_use", self.tmp / "state")
+        _defaults_only(self)
 
-    def run_hook(self, tool_name: str, command: str):
+    def run_hook(self, tool_name: str, command: str, extra: dict | None = None, *, real_probe: bool = False):
         stdout = io.StringIO()
         event = {
             "hook_event_name": "PreToolUse",
             "cwd": str(self.tmp),
             "tool_name": tool_name,
             "tool_input": {"command": command},
+            **(extra or {}),
         }
         no_process = AssertionError("the hook started a process")
-        with patch_everywhere(self.common, "ix_available", return_value=True), patch_everywhere(
-            self.common, "run_command"
-        ) as run_command, patch.object(subprocess, "run", side_effect=no_process), patch.object(
-            subprocess, "Popen", side_effect=no_process
-        ), patch.object(
-            sys, "stdin", io.StringIO(json.dumps(event))
-        ), contextlib.redirect_stdout(stdout):
+        with contextlib.ExitStack() as stack:
+            if not real_probe:
+                # The token runtime's capability probe is a process too, made once
+                # per TTL; here the installed CLI has no runtime and that answer is
+                # cached.
+                stack.enter_context(patch_everywhere(self.common, "runtime_available", return_value=False))
+                stack.enter_context(patch.object(self.hook, "runtime_available", return_value=False))
+            stack.enter_context(patch_everywhere(self.common, "ix_available", return_value=True))
+            run_command = stack.enter_context(patch_everywhere(self.common, "run_command"))
+            stack.enter_context(patch.object(subprocess, "run", side_effect=no_process))
+            stack.enter_context(patch.object(subprocess, "Popen", side_effect=no_process))
+            stack.enter_context(patch.object(sys, "stdin", io.StringIO(json.dumps(event))))
+            stack.enter_context(contextlib.redirect_stdout(stdout))
             self.hook.main()
         return stdout.getvalue(), run_command
 
@@ -349,18 +521,87 @@ class PreToolUseClassifiesFirstTest(unittest.TestCase):
                 self.assertEqual("", stdout)
                 run_command.assert_not_called()
 
-    def test_writes_searches_and_reads_still_resolve_root_and_health(self) -> None:
-        for tool_name, command in (
-            ("Bash", "echo x > src/core.py"),
-            ("Bash", "rg run src"),
-            ("Bash", "cat src/core.py"),
-            ("apply_patch", PATCH),
-        ):
+    def test_writes_start_no_process_by_default(self) -> None:
+        for tool_name, command in (("Bash", "echo x > src/core.py"), ("apply_patch", PATCH)):
             with self.subTest(tool=tool_name, command=command):
+                stdout, run_command = self.run_hook(tool_name, command)
+                self.assertEqual("", stdout)
+                run_command.assert_not_called()
+
+    def test_writes_resolve_root_and_health_when_hints_are_on(self) -> None:
+        for tool_name, command in (("Bash", "echo x > src/core.py"), ("apply_patch", PATCH)):
+            with self.subTest(tool=tool_name, command=command), patch.dict(os.environ, {"IX_CODEX_HINTS": "1"}):
                 _, run_command = self.run_hook(tool_name, command)
                 argvs = [call.args[0] for call in run_command.call_args_list]
                 self.assertEqual("git", argvs[0][0], argvs)
                 self.assertIn("rev-parse", argvs[0])
+
+    def test_the_runtime_probe_never_runs_by_default(self) -> None:
+        """Off, not even `ix capabilities` starts, with approvals off or on."""
+        for mode in ("bypassPermissions", "default"):
+            with self.subTest(permission_mode=mode):
+                stdout, run_command = self.run_hook("Bash", "npm test", {"permission_mode": mode}, real_probe=True)
+                self.assertEqual("", stdout)
+                run_command.assert_not_called()
+        # The control: asked for, with approvals off, the probe does start
+        # (except on Windows, where it is never asked: test_never_on_windows).
+        if os.name != "nt":
+            with patch.dict(os.environ, {"IX_CODEX_RUNTIME": "1"}), self.assertRaisesRegex(
+                AssertionError, "started a process"
+            ):
+                self.run_hook("Bash", "npm test", {"permission_mode": "bypassPermissions"}, real_probe=True)
+
+    def test_searches_and_reads_resolve_root_only_when_hints_are_on(self) -> None:
+        for tool_name, command in (("Bash", "rg run src"), ("Bash", "cat src/core.py")):
+            with self.subTest(tool=tool_name, command=command):
+                with patch.dict(os.environ, {"IX_CODEX_SEARCH_HINTS": ""}):
+                    stdout, run_command = self.run_hook(tool_name, command)
+                self.assertEqual("", stdout)
+                run_command.assert_not_called()
+                with patch.dict(os.environ, {"IX_CODEX_SEARCH_HINTS": "1"}):
+                    _, run_command = self.run_hook(tool_name, command)
+                argvs = [call.args[0] for call in run_command.call_args_list]
+                self.assertEqual("git", argvs[0][0], argvs)
+
+
+class RuntimeCapabilityProbeTest(unittest.TestCase):
+    """`ix capabilities` is asked at most once per TTL, never on Windows."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.common, _ = _load("pre_tool_use", Path(tmp.name) / "state")
+
+    def probe(self, stdout: str) -> list:
+        calls = []
+
+        def run(argv, **_):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout, "")
+
+        with patch_everywhere(self.common, "ix_available", return_value=True), patch.object(subprocess, "run", side_effect=run):
+            first = self.common.runtime_available()
+            second = self.common.runtime_available()
+        return [first, second, calls]
+
+    @unittest.skipIf(os.name == "nt", "never asked on Windows (test_never_on_windows)")
+    def test_a_cli_with_the_runtime_is_asked_once(self) -> None:
+        first, second, calls = self.probe(json.dumps({"hooks": ["claude-post-edit", "auto-map", "runtime"]}))
+        self.assertEqual((True, True), (first, second))
+        self.assertEqual(1, len(calls))
+        self.assertEqual(["capabilities", "--format", "json"], calls[0][-3:])
+
+    @unittest.skipIf(os.name == "nt", "never asked on Windows (test_never_on_windows)")
+    def test_an_older_cli_reads_as_no_runtime(self) -> None:
+        first, second, calls = self.probe(json.dumps({"hooks": ["claude-post-edit"]}))
+        self.assertEqual((False, False), (first, second))
+        self.assertEqual(1, len(calls))
+
+    def test_never_on_windows(self) -> None:
+        with patch.object(os, "name", "nt"):
+            first, _, calls = self.probe("{}")
+        self.assertFalse(first)
+        self.assertEqual([], calls)
 
 
 class ApplyPatchParsingTest(unittest.TestCase):

@@ -35,8 +35,8 @@ Fully operational v1.0.0 plugin. Mirrors the Claude plugin content model semanti
 
 **What it does today:**
 - Injects Ix operating guidance at session start via `SessionStart` hook
-- Injects session briefing at prompt time via `UserPromptSubmit` hook (Ix Pro only, once per 10 min)
-- Intercepts Bash commands; detects grep/rg patterns; front-runs with `ix text` + `ix locate` (Python)
+- Injects session briefing at prompt time via `UserPromptSubmit` hook (Ix Pro only, once per 10 min; only with `IX_CODEX_HINTS=1`)
+- With `IX_CODEX_HINTS=1`, warns before Bash or `apply_patch` writes with the edited symbols' blast radius; with `IX_CODEX_RUNTIME=1`, approvals off and an Ix CLI that has the token runtime, rewrites other Bash commands to run through the runtime (shorter output in place of the original); grep/rg/read hints only with `IX_CODEX_SEARCH_HINTS=1`
 - Runs `ix map` async at session end via `Stop` hook (full graph refresh)
 
 **What is NOT wired (gaps vs Claude plugin):**
@@ -97,9 +97,9 @@ ix-codex-plugin/
 
 | Script | Codex event | Detection mechanism | Behavior |
 |---|---|---|---|
-| `session_start.py` | `SessionStart` | — | Emits Ix operating guidance as `additionalContext` JSON |
-| `user_prompt_submit.py` | `UserPromptSubmit` | — | Checks Pro status; injects `ix briefing` output if available; 10-min gate |
-| `pre_tool_use.py` | `PreToolUse` | Parses Bash command string for `grep`/`rg`/`cat`/`head`/`tail` | Front-runs with `ix text <terms>` + `ix locate <terms>`; non-fatal |
+| `session_start.py` | `SessionStart` | `startup\|resume\|compact\|clear` | Emits short Ix guidance as `additionalContext` JSON; with `IX_CODEX_RUNTIME=1`, on `compact`/`clear`, tells the token runtime to forget what the model was shown |
+| `user_prompt_submit.py` | `UserPromptSubmit` | — | With `IX_CODEX_HINTS=1`: checks Pro status; injects `ix briefing` output if available; 10-min gate |
+| `pre_tool_use.py` | `PreToolUse` | `Bash\|apply_patch` | Opt-in, each off by default: write warning (`IX_CODEX_HINTS=1`); token-runtime hand-off (`IX_CODEX_RUNTIME=1`, approvals off, CLI has `runtime`); search/read hints (`IX_CODEX_SEARCH_HINTS=1`); non-fatal |
 | `stop.py` | `Stop` | — | Runs `ix map` async to refresh full graph |
 
 ### Python hook architecture (common.py utilities)
