@@ -301,9 +301,11 @@ class RealIxContract(unittest.TestCase):
             "PreToolUse": {"tool_name": "Bash", "tool_input": {"command": "rg frobnicate_widget"}},
             "PostToolUse": {"tool_name": "Bash", "tool_input": {"command": "echo hi > out.txt"}},
         }
+        # The hint switches on, so each hook gets as far as asking ix whether it is healthy.
+        switches = {"IX_CODEX_HINTS": "1", "IX_CODEX_SEARCH_HINTS": "1"}
         for event, extra in events.items():
             with self.subTest(event=event):
-                payload = self.assert_protocol(event, self.run_hook(hooks, event, extra, state))
+                payload = self.assert_protocol(event, self.run_hook(hooks, event, extra, state, switches))
                 self.assertIsNone(payload, f"{event} spoke although ix is not healthy")
         self.assertTrue((state / "ix-codex-plugin" / "ix-status.json").is_file(), "the hooks never ran")
         stop = self.assert_protocol("Stop", self.run_hook(hooks, "Stop", {}, state))

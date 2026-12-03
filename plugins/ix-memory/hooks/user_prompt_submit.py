@@ -7,6 +7,7 @@ from common import (
     briefing_due,
     emit_json,
     find_workspace_root,
+    hints_enabled,
     ix_healthy,
     mark_briefing_sent,
     model_context,
@@ -18,6 +19,11 @@ from common import (
 
 def main() -> None:
     event = read_event()
+    # Off unless asked for (IX_CODEX_HINTS=1): the briefing is text added to the
+    # model's input every briefing interval. Before the workspace and health
+    # checks, so off costs no process at all.
+    if not hints_enabled():
+        return
     workspace_root = find_workspace_root(event.get("cwd"))
     if workspace_root is None or not ix_healthy(workspace_root):
         return

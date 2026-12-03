@@ -14,6 +14,7 @@ from common import (
     read_event,
     runtime_answer,
     runtime_available,
+    runtime_enabled,
 )
 
 # Sources after which the model no longer holds what tools printed before:
@@ -26,10 +27,16 @@ _STATIC_GUIDANCE = "\n".join([
     "Use it for what grep cannot answer: `ix callers <symbol>` (who calls it), "
     "`ix impact <symbol>` (what breaks if it changes), `ix read <symbol>` (one definition).",
     "Ambiguous? Retry with `--path <path>` or `--kind <kind>`.",
-    "Lines marked [ix: ...] were shortened: they name the full output's file; read it when you need the rest.",
     "Skills (never shell commands): $ix-understand, $ix-investigate, $ix-impact, "
     "$ix-debug, $ix-architecture, $ix-docs, $ix-plan.",
 ])
+
+# What the token runtime's output looks like. Only the runtime prints these
+# lines, and it is off unless asked for (IX_CODEX_RUNTIME=1), so the guidance
+# names them only then.
+_RUNTIME_GUIDANCE = (
+    "Lines marked [ix: ...] were shortened: they name the full output's file; read it when you need the rest."
+)
 
 
 def _format_version_line(meta: dict | None) -> str | None:
@@ -49,13 +56,16 @@ def _format_version_line(meta: dict | None) -> str | None:
 
 def main() -> None:
     event = read_event()
-    if event.get("source") in _CONTEXT_RESET_SOURCES and runtime_available():
+    runtime_on = runtime_enabled()
+    if runtime_on and event.get("source") in _CONTEXT_RESET_SOURCES and runtime_available():
         runtime_answer(json.dumps(event))
     workspace_root = find_workspace_root(event.get("cwd"))
     if workspace_root is None or not ix_healthy(workspace_root):
         return
 
     context = _STATIC_GUIDANCE
+    if runtime_on:
+        context += "\n" + _RUNTIME_GUIDANCE
 
     version_line = _format_version_line(load_plugin_version())
     if version_line:

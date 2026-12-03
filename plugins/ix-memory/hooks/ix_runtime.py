@@ -1,13 +1,14 @@
 # Copyright 2026 Ix Infrastructure Inc.
 
-"""Hand Codex's PreToolUse to the Ix token runtime when the installed CLI has it.
+"""Hand Codex's PreToolUse to the Ix token runtime when asked to and the installed CLI has it.
 
 `ix hook runtime --host codex` rewrites a Bash command to run through `ix x`,
 which hands the model a shorter, equally sufficient output (text it was already
 shown collapses to a stub, test and search output is compacted, each change
 names the original's file). It decides itself whether to rewrite: only when
 Codex runs with approvals off, never on Windows. This module only finds out
-whether the CLI offers it and passes Codex's event through.
+whether the person asked for it and the CLI offers it, and passes Codex's event
+through.
 """
 
 from __future__ import annotations
@@ -23,6 +24,17 @@ from ix_state import CACHE_DIR, _read_text, _read_timestamp, _write_cache
 RUNTIME_CACHE_PATH = CACHE_DIR / "ix-runtime.json"
 RUNTIME_TTL_SECONDS = 600
 RUNTIME_TIMEOUT_SECONDS = 5
+
+
+def runtime_enabled() -> bool:
+    """Whether the person asked for the token runtime (IX_CODEX_RUNTIME=1).
+
+    Off by default. In paired benchmark runs on real tasks the runtime made a
+    task cost more, on Codex and on Claude Code alike, at the same quality: it
+    shortened some outputs, and the model made more requests. Checked before
+    runtime_available(), so with it off no capability probe runs either.
+    """
+    return os.environ.get("IX_CODEX_RUNTIME", "") == "1"
 
 
 def runtime_available() -> bool:

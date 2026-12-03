@@ -6,9 +6,9 @@ This repo ports the `ix-claude-plugin` hook model into Codex's hook runtime.
 
 | Codex Event | Script | Purpose |
 |---|---|---|
-| `SessionStart` (`startup\|resume\|compact\|clear`) | `hooks/session_start.py` | Inject short Ix guidance; after a compaction or a clear, tell the token runtime to forget what the model was shown |
-| `UserPromptSubmit` | `hooks/user_prompt_submit.py` | Inject `ix briefing` once per 10 minutes when Ix Pro is available |
-| `PreToolUse` (`Bash\|apply_patch`) | `hooks/pre_tool_use.py` | Pre-edit blast-radius warning; with approvals off (`bypassPermissions`), hands other Bash commands to the token runtime when the CLI has it; search/read hints opt-in, and still apply when the runtime leaves a command alone |
+| `SessionStart` (`startup\|resume\|compact\|clear`) | `hooks/session_start.py` | Inject short Ix guidance; with the token runtime on, also what its `[ix: ...]` lines mean, and after a compaction or a clear, tell it to forget what the model was shown |
+| `UserPromptSubmit` | `hooks/user_prompt_submit.py` | With `IX_CODEX_HINTS=1`: inject `ix briefing` once per 10 minutes when Ix Pro is available |
+| `PreToolUse` (`Bash\|apply_patch`) | `hooks/pre_tool_use.py` | With `IX_CODEX_HINTS=1`, a pre-edit blast-radius warning; with `IX_CODEX_RUNTIME=1` and approvals off (`bypassPermissions`), hands other Bash commands to the token runtime when the CLI has it; with `IX_CODEX_SEARCH_HINTS=1`, search/read hints, which still apply when the runtime leaves a command alone |
 | `PostToolUse` (`Bash\|apply_patch`) | `hooks/post_tool_use.py` | After a detected file write, request the guarded repository map (below) |
 | `Stop` | `hooks/stop.py` | After each response, request the guarded repository map (below) |
 
@@ -54,15 +54,17 @@ The five playbooks in `agents/` are reference text, kept for parity with `ix-cla
 
 ## What The PreToolUse Hook Does
 
-**Write detection (pre-edit gate):**
+By default it adds nothing and starts no process: every path below is opt-in. In paired benchmark runs on real tasks (same model and effort, same quality of work), Codex with the plugin's added hints read more input tokens than plain Codex, and with the token runtime it made more model requests and cost more.
+
+**Write detection (pre-edit gate; off by default, `IX_CODEX_HINTS=1`):**
 - For `apply_patch`: every file the patch adds, updates, deletes or moves to
 - For `Bash`: output redirections (`>`, `>>`), `tee` invocations, and editor commands
 - When a write target is detected, runs `ix impact <file>` before the tool executes (the first 3 files, in parallel)
 - Injects a one-line blast-radius warning if risk is medium/high/critical with 3+ dependents
 - Never blocks the command — always advisory
 
-**Token runtime (when the installed CLI has it):**
-- For any `Bash` command that writes nothing, the hook hands Codex's event to the Ix CLI's runtime hook (`--host codex`), found through the CLI's capabilities probe (asked once per 10 minutes, never on Windows), and prints its answer.
+**Token runtime (off by default, `IX_CODEX_RUNTIME=1`; when the installed CLI has it):**
+- For any `Bash` command that writes nothing, the hook hands Codex's event to the Ix CLI's runtime hook (`--host codex`), found through the CLI's capabilities probe (asked once per 10 minutes, never on Windows, and never while the runtime is off), and prints its answer.
 - The runtime rewrites the command to run through the CLI's exec wrapper. That runs the same command in the same shell, keeps its exit status, and returns a shorter, equally sufficient output in place of the original: text the model was already shown collapses to a stub, test and search output is compacted, and every change names the original's file. It rewrites only when Codex runs with approvals off (`permission_mode` `bypassPermissions`), so approvals are never changed.
 
 **Search and read hints (off by default; `IX_CODEX_SEARCH_HINTS=1`):**

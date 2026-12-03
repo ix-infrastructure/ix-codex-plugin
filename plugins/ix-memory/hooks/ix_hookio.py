@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -48,6 +49,18 @@ def read_event() -> dict:
     if payload.get("session_id") and payload.get("hook_event_name") and not first_delivery(raw):
         raise SystemExit(0)  # another copy of these hooks is handling it
     return payload
+
+
+def hints_enabled() -> bool:
+    """Whether the person asked for Ix's hints in the model's input (IX_CODEX_HINTS=1).
+
+    Off by default: the pre-edit impact warning and the Ix Pro session briefing
+    are text added to what the model reads, on every write and every briefing
+    interval, and in paired benchmark runs on real tasks text the plugin added
+    made a task cost more without making the work better. The search and read
+    hints have their own switch (IX_CODEX_SEARCH_HINTS), as before.
+    """
+    return os.environ.get("IX_CODEX_HINTS", "") == "1"
 
 
 def emit_json(payload: dict) -> None:

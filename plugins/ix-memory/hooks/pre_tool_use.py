@@ -16,12 +16,14 @@ from common import (
     extract_search_pattern,
     files_written,
     find_workspace_root,
+    hints_enabled,
     ix_healthy,
     MIN_SEARCH_PATTERN_LENGTH,
     model_context,
     read_event,
     runtime_answer,
     runtime_available,
+    runtime_enabled,
     skip_read_path,
 )
 
@@ -30,10 +32,9 @@ def _search_hints_on() -> bool:
     """Opt back in to the old search and read hints (IX_CODEX_SEARCH_HINTS=1).
 
     Off by default. They appended Ix's answers to the output of the very grep or
-    cat the model ran, so the model read both: on lotta's benchmarks the Ix arm
-    used 1.26x the tokens of plain Codex, and 64% of Ix answers were followed by
-    a read of the same file anyway. The token runtime replaces results instead
-    of adding to them.
+    cat the model ran, so the model read both: in paired benchmark runs the Ix
+    arm used 1.26x the tokens of plain Codex, and 64% of Ix answers were
+    followed by a read of the same file anyway.
     """
     return os.environ.get("IX_CODEX_SEARCH_HINTS", "") == "1"
 
@@ -51,14 +52,16 @@ def main() -> None:
     # must not pay for `git rev-parse` or a slow `ix status`. The classifiers
     # are pure string functions.
     write_paths = files_written(event)
-    # A Bash command that writes nothing: the token runtime's, when the CLI has
-    # it. It rewrites the command to run through `ix x`, which returns a shorter
-    # output in place of the original; it decides itself whether it may.
-    # Only with approvals off: the runtime rewrites nothing in any other mode,
-    # so there it would be a process started for nothing.
+    # A Bash command that writes nothing: the token runtime's, when the person
+    # asked for it (IX_CODEX_RUNTIME=1) and the CLI has it. It rewrites the
+    # command to run through `ix x`, which returns a shorter output in place of
+    # the original; it decides itself whether it may. Only with approvals off:
+    # the runtime rewrites nothing in any other mode, so there it would be a
+    # process started for nothing.
     if (
         not write_paths
         and event.get("tool_name") != APPLY_PATCH_TOOL
+        and runtime_enabled()
         and event.get("permission_mode") == "bypassPermissions"
         and runtime_available()
     ):
@@ -66,6 +69,11 @@ def main() -> None:
         if answer:
             print(answer)
             return
+
+    # A write: the impact warning is text added to every edit, so it is off
+    # unless asked for (IX_CODEX_HINTS=1). Before any process, like the rest.
+    if write_paths and not hints_enabled():
+        return
 
     pattern = file_path = None
     if not write_paths and event.get("tool_name") != APPLY_PATCH_TOOL and _search_hints_on():

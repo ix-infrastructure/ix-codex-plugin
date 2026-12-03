@@ -15,6 +15,7 @@ driven end to end here.
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 import tempfile
@@ -57,6 +58,11 @@ class UserPromptSubmitTest(unittest.TestCase):
         self.cwd = self.cache_dir / "project"
         self.cwd.mkdir()
         self.root = self.common.find_workspace_root(str(self.cwd))
+        # The briefing is off unless asked for; every case below asks, except
+        # the one that checks the default.
+        env = patch.dict(os.environ, {"IX_CODEX_HINTS": "1"})
+        env.start()
+        self.addCleanup(env.stop)
 
     def _run_hook(self, *, briefing_stdout: str = '{"plans": []}'):
         """Drive main() once. Returns the argv of every `ix` call it made."""
@@ -87,6 +93,14 @@ class UserPromptSubmitTest(unittest.TestCase):
 
     def _briefings(self, calls) -> int:
         return sum(1 for c in calls if c[:2] == ["ix", "briefing"])
+
+    def test_off_by_default_no_ix_call_and_nothing_emitted(self) -> None:
+        """Without IX_CODEX_HINTS=1 the hook asks ix nothing, Pro or not."""
+        for value in ("", "0"):
+            with self.subTest(IX_CODEX_HINTS=value), patch.dict(os.environ, {"IX_CODEX_HINTS": value}):
+                calls = self._run_hook()
+                self.assertEqual([], calls)
+                self.assertEqual([], self.emitted)
 
     def test_the_probe_is_not_run_when_no_briefing_is_due(self) -> None:
         """The expensive guard must sit behind the free one."""

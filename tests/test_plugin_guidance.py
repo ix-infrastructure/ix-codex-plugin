@@ -140,15 +140,32 @@ def static_guidance() -> str:
     raise AssertionError("_STATIC_GUIDANCE not found")
 
 
+def runtime_guidance() -> str:
+    """The line SessionStart adds when the token runtime is on (IX_CODEX_RUNTIME=1)."""
+    tree = ast.parse((REPO / "plugins" / "ix-memory" / "hooks" / "session_start.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "_RUNTIME_GUIDANCE" for target in node.targets
+        ):
+            return ast.literal_eval(node.value)
+    raise AssertionError("_RUNTIME_GUIDANCE not found")
+
+
 class PluginGuidanceTest(unittest.TestCase):
     def test_static_guidance_is_under_600_bytes(self) -> None:
         self.assertLess(len(static_guidance().encode("utf-8")), 600)
 
     def test_static_guidance_points_at_what_grep_cannot_answer(self) -> None:
         text = static_guidance()
-        for trigger in ("ix callers", "ix impact", "ix read", "--path", "--kind", "[ix: ...]"):
+        for trigger in ("ix callers", "ix impact", "ix read", "--path", "--kind"):
             with self.subTest(trigger=trigger):
                 self.assertIn(trigger, text)
+
+    def test_the_runtime_lines_are_explained_only_with_the_runtime(self) -> None:
+        """Only the token runtime prints [ix: ...] lines, and it is off by default."""
+        self.assertNotIn("[ix: ...]", static_guidance())
+        self.assertIn("[ix: ...]", runtime_guidance())
+        self.assertLess(len((static_guidance() + "\n" + runtime_guidance()).encode("utf-8")), 600)
 
     def test_static_guidance_never_asks_for_calls_on_top_of_grep(self) -> None:
         """Telling the agent to run ix before every grep and edit added turns, not savings."""
