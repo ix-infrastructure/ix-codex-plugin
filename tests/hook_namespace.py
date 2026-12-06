@@ -12,6 +12,7 @@ replacing it on `common` did when `common` was one file.
 
 from __future__ import annotations
 
+import os
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -50,3 +51,36 @@ def point_caches_at(common, cache_dir: Path) -> None:
     set_everywhere(common, "STATUS_CACHE_PATH", cache_dir / "ix-status.json")
     set_everywhere(common, "PRO_CACHE_PATH", cache_dir / "ix-pro.json")
     set_everywhere(common, "BRIEFING_CACHE_PATH", cache_dir / "ix-briefing.txt")
+
+
+# Any absolute `.exe`: on Windows the fakes below take the call, nothing starts it.
+FAKE_WINDOWS_IX = r"C:\ix-test\bin\ix.exe"
+
+
+def fake_ix_through_subprocess_run(common) -> None:
+    """On Windows, let a fake of `subprocess.run`/`Popen` answer `ix` as on POSIX.
+
+    On Windows `run_command` finds ix on PATH (a CI runner has none, so it would
+    report it missing) and runs it with `Popen` directly, so the process tree
+    can be killed on a timeout. Tests that fake the CLI at `subprocess.run`
+    get a launcher here and a `_run_windows` that goes through `subprocess.run`.
+    How ix is really started on Windows is test_windows_launch's subject.
+    A no-op on POSIX, where nothing needs it.
+    """
+    if os.name != "nt":
+        return
+    set_everywhere(common, "_ix_launcher", lambda: ("direct", [FAKE_WINDOWS_IX]))
+
+    def run(launch, cwd, timeout):
+        return common.subprocess.run(
+            launch.args,
+            executable=launch.executable,
+            cwd=str(cwd) if cwd else None,
+            env=launch.env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+
+    set_everywhere(common, "_run_windows", run)

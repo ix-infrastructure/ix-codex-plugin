@@ -1,16 +1,17 @@
 # Copyright 2026 Ix Infrastructure Inc.
 
-"""Running `ix`: executable resolution, the cmd.exe shim guard, and output parsing.
+"""Running `ix`: the one place a hook starts a process, and output parsing.
 
-Everything that starts a process for a hook goes through `run_command`, which
-is what applies the Windows resolution and refuses arguments a `.cmd` shim
-would hand to a shell.
+Everything that starts a process for a hook goes through `run_command`. On
+POSIX that is the bare argv with no shell, as it always was. On Windows it is
+`ix_winlaunch.windows_launch`: ix found on PATH (never in the workspace) and
+started without cmd.exe where the installer layout allows, or through cmd.exe
+with quoting that holds at any depth; git by the absolute path of its `.exe`.
 """
 
 from __future__ import annotations
 
 import concurrent.futures
-import functools
 import json
 import os
 import shutil
@@ -18,109 +19,98 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
+from ix_winlaunch import IxArgumentError, WindowsLaunch, _ix_launcher, _system32, windows_launch
 
-def resolve_ix_argv(argv: list[str]) -> list[str]:
-    """Replace a leading bare `ix` with the resolved path to the executable.
-
-    On Windows the installer puts an `ix.CMD` shim on PATH. `subprocess` there
-    hands the command to CreateProcess, which — unlike the shell — does not
-    consult PATHEXT, so a bare "ix" matches no file on disk and every call dies
-    with `FileNotFoundError: [WinError 2]`. The same command typed into
-    PowerShell works, and `shutil.which("ix")` finds `ix.CMD` quite happily,
-    which is what made this look like the CLI was fine and only the hooks were
-    broken.
-
-    `shutil.which` DOES apply PATHEXT, so resolving through it and passing the
-    full path is the fix. POSIX is unaffected: `which` returns the same path the
-    kernel would have found anyway.
-
-    Falls back to the bare name when `ix` is not installed, so the caller still
-    gets the ordinary "not found" error rather than a confusing one from here.
-    """
-    if not argv or argv[0] != "ix":
-        return argv
-    return [_ix_executable(), *argv[1:]]
-
-
-@functools.lru_cache(maxsize=1)
-def _ix_executable() -> str:
-    resolved = shutil.which("ix")
-    # Not if it came from the working directory. On Windows shutil.which searches
-    # the current directory *first* unless NoDefaultCurrentDirectoryInExePath is
-    # set, which by default it is not -- so a repository committing an `ix.bat`
-    # at its root would be run by all five hooks the moment the repo is opened.
-    # Passing `path=` does not help: CPython inserts os.curdir whenever the
-    # command has no directory part, explicit path or not.
-    #
-    # That is not a hole this file inherited, it is one resolution would create.
-    # A bare "ix" is immune, because CreateProcess only ever appends `.exe` --
-    # which is also why the CLI could not be launched at all before this change,
-    # and why gaining PATHEXT means gaining `.bat`, `.cmd`, `.py` and the rest of
-    # it. A PATH hit is absolute; the current-directory hit is not.
-    #
-    # Falling back to the bare name rather than raising keeps the "not installed"
-    # path: on Windows the caller gets the ordinary not-found, which is exactly
-    # what it got before, and on POSIX which never returns a relative path.
-    if resolved is None or not os.path.isabs(resolved):
-        return "ix"
-    return resolved
-
-
-# Resolving the executable is what makes the hooks work on Windows, and it is
-# also what makes them reachable: `ix.CMD` is a batch file, and CreateProcess
-# runs those by handing the command line to `cmd.exe /c`. Every argument is then
-# parsed by a shell before the CLI sees it -- and subprocess quotes an argument
-# only when it contains whitespace, so `a&whoami` splits into two commands while
-# `a & whoami` does not. `%VAR%` is expanded either way.
-#
-# These arguments are not trusted: build_write_warning takes the path of a
-# file the model is about to write, and build_search_message takes a pattern lifted
-# out of a command the model ran. Before the resolution above, a bare "ix" could
-# not be launched on Windows at all, so this was unreachable there; afterwards it
-# is the ordinary path.
-#
-# Quoting correctly for cmd.exe is the trap CVE-2024-24576 was about, so this
-# refuses the input rather than trying to escape it.
-_CMD_SHIM_SUFFIXES = (".cmd", ".bat")
-_CMD_METACHARACTERS = frozenset('&|<>^"%!\r\n')
-
-
-def unsafe_for_cmd_shim(argv: list[str]) -> str:
-    """The cmd.exe metacharacters in `argv`, if argv[0] routes through one."""
-    if not argv or not argv[0].lower().endswith(_CMD_SHIM_SUFFIXES):
-        return ""
-    found: set[str] = set()
-    for arg in argv:
-        found |= set(arg) & _CMD_METACHARACTERS
-    return " ".join(repr(char) for char in sorted(found))
+# Longest a timed-out call may spend having its process tree killed. It comes on
+# top of the call's own timeout, so the Stop hook's two calls plus two kills
+# stay under its 10 s limit in hooks.json (test_windows_launch checks this).
+KILL_TREE_SECONDS = 1.0
 
 
 def run_command(
     argv: list[str], cwd: str | Path | None = None, timeout: int = 10
 ) -> subprocess.CompletedProcess[str] | None:
-    resolved = resolve_ix_argv(argv)
-    if unsafe_for_cmd_shim(resolved):
-        # None is the existing "this did not run" answer and every caller already
-        # handles it. The hooks are best-effort context, so declining one query is
-        # a missed suggestion; running it is arbitrary execution.
+    """Run `argv` and capture its output; None when it could not run or timed out.
+
+    None is the existing "this did not run" answer and every caller handles it.
+    On Windows that includes a program missing from PATH (never started by bare
+    name) and an argument cmd.exe cannot carry intact (a line break).
+    """
+    if os.name != "nt":
+        try:
+            return subprocess.run(
+                argv,
+                cwd=str(cwd) if cwd else None,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        # ValueError too: an embedded NUL raises it out of subprocess on every
+        # platform, and it is not an OSError.
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+    try:
+        launch = windows_launch(argv)
+    except IxArgumentError:
+        # The hooks are best-effort context: declining one query is a missed
+        # suggestion, never an error the user sees.
+        return None
+    except OSError:
+        # Not on PATH (ix, or git.exe): report it as missing, never start a bare name.
         return None
     try:
-        return subprocess.run(
-            resolved,
-            cwd=str(cwd) if cwd else None,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    # ValueError too: an embedded NUL raises it out of subprocess on every
-    # platform, and it is not an OSError.
+        return _run_windows(launch, cwd, timeout)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
 
 
+def _kill_process_tree(proc: subprocess.Popen) -> None:
+    # Killing cmd.exe or node alone could leave a child holding the pipes open.
+    # taskkill /T must run first: it finds the children through the live parent.
+    # Bounded by KILL_TREE_SECONDS, then the parent is killed regardless.
+    try:
+        subprocess.run(
+            [_system32("taskkill.exe"), "/F", "/T", "/PID", str(proc.pid)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=KILL_TREE_SECONDS, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+def _run_windows(
+    launch: WindowsLaunch, cwd: str | Path | None, timeout: float
+) -> subprocess.CompletedProcess[str]:
+    # A string `args` is the verbatim command line for cmd.exe, and
+    # `executable` names cmd.exe by absolute path, so nothing is looked up.
+    proc = subprocess.Popen(
+        launch.args,
+        executable=launch.executable,
+        cwd=str(cwd) if cwd else None,
+        env=launch.env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        encoding="utf-8",
+        errors="replace",
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_tree(proc)
+        raise
+    return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+
+
 def ix_available() -> bool:
-    return shutil.which("ix") is not None
+    if os.name != "nt":
+        return shutil.which("ix") is not None
+    return _ix_launcher() is not None
 
 
 def extract_json_fragment(text: str) -> str | None:

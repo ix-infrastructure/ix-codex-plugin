@@ -4,7 +4,8 @@
 
 The helpers live beside this file:
 
-    ix_proc        running `ix`: Windows resolution, the cmd.exe shim guard, output parsing
+    ix_winlaunch   starting ix and git on Windows: PATH lookup, the installer layout, cmd.exe quoting
+    ix_proc        running `ix` (and git), the Windows process-tree kill, output parsing
     ix_workspace   the project a payload belongs to (its git root, never `$HOME`)
     ix_state       the per-user state directory and its caches
     ix_once        one run per event when two copies of the hooks are registered
@@ -57,6 +58,7 @@ _HOOKS_DIR = os.path.dirname(os.path.realpath(__file__))
 
 # Each module after the ones it imports from.
 _MODULE_NAMES = (
+    "ix_winlaunch",
     "ix_proc",
     "ix_workspace",
     "ix_state",

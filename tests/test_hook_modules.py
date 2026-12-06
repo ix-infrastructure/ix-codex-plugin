@@ -118,7 +118,7 @@ class LoadingTest(unittest.TestCase):
         first, second = _load_common(), _load_common()
         for a, b in zip(first.MODULES, second.MODULES):
             self.assertIsNot(a, b, a.__name__)
-        self.assertIsNot(first._ix_executable, second._ix_executable)
+        self.assertIsNot(first._ix_launcher, second._ix_launcher)
         # Inside one load, a module and the ones that import from it agree.
         by_name = {module.__name__: module for module in second.MODULES}
         self.assertIs(second.run_command, vars(by_name["ix_workspace"])["run_command"])
