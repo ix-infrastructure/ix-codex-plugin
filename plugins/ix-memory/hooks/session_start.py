@@ -6,21 +6,23 @@ from __future__ import annotations
 from common import (
     emit_json,
     find_workspace_root,
+    hints_enabled,
     ix_healthy,
     load_plugin_version,
     model_context,
     read_event,
 )
 
+# Printed only with IX_CODEX_HINTS=1. By default this hook prints nothing: the
+# text would sit in the model's input for the whole session whether or not Ix
+# had anything to say (AGENTS.md, "Output contract").
 _STATIC_GUIDANCE = "\n".join([
     "Ix Memory is available in this workspace.",
-    "Before rg/grep for symbols, run `ix locate <symbol>` or `ix search <term>`.",
-    "Run `ix callers <symbol>` and `ix impact <symbol>` before editing a symbol.",
-    "Ambiguous? Retry with `--pick N`, `--path <path>`, or `--kind <kind>`.",
-    "Not found means a new or misspelled symbol: search a partial name, then rg for symbols you just wrote.",
-    "Skills (never shell commands): $ix-understand, $ix-investigate, $ix-impact before edits, "
+    "Use it for what grep cannot answer: `ix callers <symbol>` (who calls it), "
+    "`ix impact <symbol>` (what breaks if it changes), `ix read <symbol>` (one definition).",
+    "Ambiguous? Retry with `--path <path>` or `--kind <kind>`.",
+    "Skills (never shell commands): $ix-understand, $ix-investigate, $ix-impact, "
     "$ix-debug, $ix-architecture, $ix-docs, $ix-plan.",
-    "Read symbols with `ix read <symbol>`. Stop when answered; label graph facts vs inferences.",
 ])
 
 
@@ -40,6 +42,9 @@ def _format_version_line(meta: dict | None) -> str | None:
 
 
 def main() -> None:
+    # Off (the default): exit before reading the event or starting a process.
+    if not hints_enabled():
+        return
     event = read_event()
     workspace_root = find_workspace_root(event.get("cwd"))
     if workspace_root is None or not ix_healthy(workspace_root):

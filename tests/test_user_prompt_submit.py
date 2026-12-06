@@ -22,7 +22,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from hook_namespace import patch_everywhere, point_caches_at
+from hook_namespace import patch_everywhere, point_caches_at, switches_on
 
 HOOKS_DIR = Path(__file__).resolve().parents[1] / "plugins" / "ix-memory" / "hooks"
 
@@ -48,6 +48,9 @@ def _load(name: str, cache_dir: Path):
 
 class UserPromptSubmitTest(unittest.TestCase):
     def setUp(self) -> None:
+        # The briefing is opt-in (IX_CODEX_HINTS=1); off, the hook returns at
+        # once (test_prefix_budget.DefaultSilenceTest).
+        switches_on(self)
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.cache_dir = Path(self._tmp.name)

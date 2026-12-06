@@ -1,0 +1,6 @@
+# Keep this skill out of the skills list Codex sends with every request. It
+# still runs when the user types $<skill-name>; the model just does not see
+# its description unless asked for it. (Codex: policy.allow_implicit_invocation,
+# read from agents/openai.yaml beside SKILL.md.)
+policy:
+  allow_implicit_invocation: false

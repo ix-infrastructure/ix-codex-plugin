@@ -8,7 +8,7 @@ Check `command -v ix` first. If unavailable, use Grep + Read as fallback.
 
 ## Graph freshness (always check before Phase 1)
 
-Read the session briefing context. If it reports `stale: true`:
+Read the session briefing context, if there is one (the plugin injects it only with `IX_CODEX_HINTS=1` and Ix Pro; without one, skip this check). If it reports `stale: true`:
 - Label every graph-backed claim in your output as `[stale graph]`.
 - Set confidence ceiling to `low` regardless of how clean individual symbol lookups appear.
 - Note in the output: "Graph freshness: STALE — confidence is capped at low."

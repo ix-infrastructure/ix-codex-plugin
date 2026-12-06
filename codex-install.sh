@@ -24,14 +24,14 @@ ix-codex-plugin hosted installer
 
 Usage:
   curl -fsSL https://raw.githubusercontent.com/ix-infrastructure/ix-codex-plugin/main/codex-install.sh | sh
-  curl -fsSL https://raw.githubusercontent.com/ix-infrastructure/ix-codex-plugin/main/codex-install.sh | sh -s -- --mcp
+  curl -fsSL https://raw.githubusercontent.com/ix-infrastructure/ix-codex-plugin/main/codex-install.sh | sh -s -- --plugin --hooks --mcp
   curl -fsSL https://raw.githubusercontent.com/ix-infrastructure/ix-codex-plugin/main/codex-install.sh | sh -s -- --repo /path/to/project --plugin --hooks
   curl -fsSL https://raw.githubusercontent.com/ix-infrastructure/ix-codex-plugin/<tag>/codex-install.sh | sh -s -- --ref <tag>
 
 Behavior:
   - Fetches the requested ref of ix-codex-plugin into ~/.ix/codex-plugin-source
   - Runs scripts/install_codex_integration.py from that checkout
-  - Defaults to: --home --plugin --hooks --mcp
+  - Defaults to: --home --plugin --hooks (no MCP server; add --mcp to register `ix mcp`)
 
 Options:
   --ref <ref>    Branch, tag or full commit SHA to install (overrides IX_CODEX_REF)
@@ -173,7 +173,7 @@ if [ "$has_target" -eq 0 ]; then
   set -- --home "$@"
 fi
 if [ "$has_action" -eq 0 ]; then
-  set -- --plugin --hooks --mcp "$@"
+  set -- --plugin --hooks "$@"
 fi
 
 exec "$PYTHON_BIN" "$SOURCE_DIR/scripts/install_codex_integration.py" "$@"

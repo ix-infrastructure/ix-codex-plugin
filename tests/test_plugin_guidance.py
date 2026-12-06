@@ -138,9 +138,9 @@ class PluginGuidanceTest(unittest.TestCase):
 
     def test_static_guidance_has_triggers_and_recovery(self) -> None:
         text = static_guidance()
-        for trigger in ("ix locate", "ix search", "rg", "grep", "ix callers", "ix impact",
-                        "before editing", "--pick", "--path", "--kind", "partial name",
-                        "new or misspelled", "symbols you just wrote", "$ix-impact before edits"):
+        # Printed only with IX_CODEX_HINTS=1: what grep cannot answer, and how
+        # to retry an ambiguous name.
+        for trigger in ("grep", "ix callers", "ix impact", "ix read", "--path", "--kind"):
             with self.subTest(trigger=trigger):
                 self.assertIn(trigger, text)
 
