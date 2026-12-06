@@ -9,7 +9,8 @@ import subprocess
 import time
 from pathlib import Path
 
-from ix_proc import parse_json_output, resolve_ix_argv, run_command, unsafe_for_cmd_shim
+from ix_proc import parse_json_output, run_command
+from ix_winlaunch import windows_launch
 from ix_state import CACHE_DIR, _read_text, _read_timestamp, _root_key, _write_text
 from ix_workspace import _is_home, git_toplevel
 
@@ -98,14 +99,20 @@ def spawn_background_ix_map(root: Path) -> bool:
     IX_AUTO_MAP=1 tells the CLI this map was not asked for by a person, which is
     what lets it decline to push a whole repository at a remote backend.
     """
-    argv = resolve_ix_argv(["ix", "map", str(root), "--silent"])
-    if unsafe_for_cmd_shim(argv):
-        return False
+    argv = ["ix", "map", str(root), "--silent"]
+    env = {**os.environ, "IX_AUTO_MAP": "1"}
+    executable = None
     try:
+        if os.name == "nt":
+            # The same launch as every other call (ix_winlaunch): ix from PATH,
+            # never the workspace, and no cmd.exe parsing of the root path.
+            # A line break in the path raises IxArgumentError, a ValueError.
+            argv, executable, env = windows_launch(argv, env=env)
         subprocess.Popen(
             argv,
+            executable=executable,
             cwd=str(root),
-            env={**os.environ, "IX_AUTO_MAP": "1"},
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

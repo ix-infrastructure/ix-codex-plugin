@@ -26,6 +26,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from hook_namespace import fake_ix_through_subprocess_run
+
 HOOKS_DIR = Path(__file__).resolve().parents[1] / "plugins" / "ix-memory" / "hooks"
 
 
@@ -37,6 +39,7 @@ def _load():
     common = importlib.util.module_from_spec(spec)
     sys.modules["common"] = common
     spec.loader.exec_module(common)
+    fake_ix_through_subprocess_run(common)
     return common
 
 

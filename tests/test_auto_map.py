@@ -34,7 +34,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
-from hook_namespace import patch_everywhere, set_everywhere
+from hook_namespace import fake_ix_through_subprocess_run, patch_everywhere, set_everywhere
 
 HOOKS_DIR = Path(__file__).resolve().parents[1] / "plugins" / "ix-memory" / "hooks"
 HAS_GIT = shutil.which("git") is not None
@@ -57,6 +57,7 @@ def _load(*names: str):
     common = importlib.util.module_from_spec(spec)
     sys.modules["common"] = common
     spec.loader.exec_module(common)
+    fake_ix_through_subprocess_run(common)
     hooks = []
     for name in names:
         sys.modules.pop(name, None)

@@ -4,16 +4,16 @@
 """Every `ix` invocation must reach the executable on Windows too.
 
 The installer puts an `ix.CMD` shim on PATH. `subprocess` on Windows hands the
-command to CreateProcess, which — unlike the shell — does not consult PATHEXT,
+command to CreateProcess, which -- unlike the shell -- does not consult PATHEXT,
 so a bare "ix" matches no file on disk and the call dies with
-`FileNotFoundError: [WinError 2]`. `shutil.which("ix")` DOES apply PATHEXT and
-finds the shim, and typing `ix` in PowerShell works, which is exactly why this
-presented as "the CLI is fine, only the hooks are broken" (Ix#383).
+`FileNotFoundError: [WinError 2]` (Ix#383). The hooks therefore resolve ix
+themselves on Windows (`ix_winlaunch`): PATH x PATHEXT, absolute entries only,
+so an `ix.bat` committed to the workspace is never what runs.
 
-These tests are deliberately platform-independent: they assert that whatever
-`shutil.which` resolves is what reaches `subprocess`, which is the property that
-was missing. The Windows-specific part is which name `which` finds, and that is
-the standard library's job, not ours.
+These tests drive the Windows branch of `run_command` on any platform, with
+`os.name` set to "nt" and the launcher and process start replaced, and check
+what reaches the process start. What cmd.exe does with the command line is
+test_windows_launch's subject, on a real Windows runner.
 """
 
 from __future__ import annotations
@@ -29,6 +29,8 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
+
+from hook_namespace import patch_everywhere, set_everywhere
 
 HOOKS_DIR = Path(__file__).resolve().parents[1] / "plugins" / "ix-memory" / "hooks"
 # Scanned by the argv guard too: the installer spawns `ix` as well, and the
@@ -46,17 +48,20 @@ def _load_common():
 
 
 # A resolved `.CMD` shim, spelled absolutely for whichever platform is running.
-# It has to be genuinely absolute, not merely Windows-shaped: `_ix_executable`
-# discards a relative resolution (that is the current-directory hijack guard),
-# and `C:\...` is not absolute under POSIX rules, so a hardcoded Windows path
-# would be thrown away on Linux and every assertion below would then be checking
-# the unresolved fallback instead. The `.CMD` suffix is the part that matters —
-# it is what routes through cmd.exe.
+# The installer tests below hand it to the installer as `shutil.which`'s answer,
+# which the installer discards unless it is absolute.
 WINDOWS_SHIM = (
     r"C:\Users\Win 10\AppData\Local\ix\bin\ix.CMD"
     if os.name == "nt"
     else "/opt/ix bin/ix.CMD"
 )
+CMD_EXE = os.path.join(r"C:\Windows", "System32", "cmd.exe")  # with SystemRoot=C:\Windows
+BATCH = ("batch", [r"C:\Users\Win 10\AppData\Local\ix\bin\ix.cmd"])
+DIRECT = ("direct", [r"C:\Program Files\nodejs\node.exe", r"C:\Ix\cli\cli\dist\cli\main.js"])
+# Every argument the hooks used to refuse on Windows for holding a cmd.exe
+# metacharacter. They now reach ix: as list items on the direct route, quoted
+# for any cmd.exe depth on the batch route.
+METACHARACTER_ARGS = ("a&whoami", "a|whoami", "a>out", "a<in", "a^b", 'a"b', "%USERNAME%", "a!V!")
 
 
 def load_installer():
@@ -68,166 +73,127 @@ def load_installer():
     return module
 
 
-class IxArgvResolutionTest(unittest.TestCase):
+class WindowsIxLaunchTest(unittest.TestCase):
+    """`run_command` and the background map on Windows, as far as the process start."""
+
     def setUp(self) -> None:
         self.common = _load_common()
-        self.common._ix_executable.cache_clear()
+        self.launches: list = []
 
-    def test_bare_ix_is_replaced_with_the_resolved_path(self) -> None:
-        with patch.object(self.common.shutil, "which", return_value=WINDOWS_SHIM):
-            self.assertEqual(
-                [WINDOWS_SHIM, "status", "--format", "json"],
-                self.common.resolve_ix_argv(["ix", "status", "--format", "json"]),
-            )
+    def nt(self):
+        """The Windows branch, on any platform. Kept around the call only: pathlib
+        picks its flavour from os.name, so no Path may be made inside it."""
+        return patch.object(os, "name", "nt")
 
-    def test_run_command_execs_the_resolved_path_not_the_bare_name(self) -> None:
-        seen: list[list[str]] = []
+    def run_ix(self, launcher, argv: list[str]):
+        def fake_run(launch, cwd, timeout):
+            self.launches.append(launch)
+            return subprocess.CompletedProcess(launch.args, 0, "{}", "")
 
-        def fake_run(argv, **kwargs):
-            seen.append(argv)
-            return subprocess.CompletedProcess(argv, 0, "{}", "")
+        set_everywhere(self.common, "_ix_launcher", lambda: launcher)
+        with patch.dict(os.environ, {"SystemRoot": r"C:\Windows"}), \
+                patch_everywhere(self.common, "_run_windows", side_effect=fake_run), self.nt():
+            return self.common.run_command(argv)
 
-        with patch.object(self.common.shutil, "which", return_value=WINDOWS_SHIM), \
-             patch.object(self.common.subprocess, "run", side_effect=fake_run):
-            self.common.run_command(["ix", "status"])
+    def test_the_resolved_launcher_is_started_not_the_bare_name(self) -> None:
+        self.assertIsNotNone(self.run_ix(DIRECT, ["ix", "status", "--format", "json"]))
+        self.assertEqual([[*DIRECT[1], "status", "--format", "json"]], [l.args for l in self.launches])
+        self.assertIsNone(self.launches[0].executable)
 
-        self.assertEqual([[WINDOWS_SHIM, "status"]], seen)
-        self.assertNotIn("ix", seen[0][:1], "a bare 'ix' is what CreateProcess cannot find")
+    def test_a_metacharacter_reaches_ix_on_the_direct_route(self) -> None:
+        for argument in METACHARACTER_ARGS:
+            with self.subTest(argument):
+                self.launches.clear()
+                self.assertIsNotNone(self.run_ix(DIRECT, ["ix", "text", argument]))
+                self.assertEqual([*DIRECT[1], "text", argument], self.launches[0].args)
 
-    def test_background_map_spawns_resolve_too(self) -> None:
-        # These are fire-and-forget, so a WinError 2 here is silent — the graph
-        # simply stops refreshing and nothing says why.
-        seen: list[list[str]] = []
+    def test_a_metacharacter_reaches_ix_quoted_on_the_batch_route(self) -> None:
+        for argument in METACHARACTER_ARGS:
+            with self.subTest(argument):
+                self.launches.clear()
+                self.assertIsNotNone(self.run_ix(BATCH, ["ix", "text", argument]))
+                launch = self.launches[0]
+                self.assertEqual(CMD_EXE, launch.executable)
+                self.assertIn(self.common.quote_batch_arg(argument), launch.args)
+                self.assertEqual("1", launch.env["NoDefaultCurrentDirectoryInExePath"])
 
-        class FakePopen:
-            def __init__(self, argv, **kwargs):
-                seen.append(argv)
+    def test_a_line_break_is_still_refused_on_the_batch_route(self) -> None:
+        for argument in ("a\rwhoami", "a\nwhoami", "a\0b"):
+            with self.subTest(repr(argument)):
+                self.assertIsNone(self.run_ix(BATCH, ["ix", "text", argument]))
+        self.assertEqual([], self.launches)
 
-        root = Path(tempfile.gettempdir()).resolve()
-        with patch.object(self.common.shutil, "which", return_value=WINDOWS_SHIM), \
-             patch.object(self.common.subprocess, "Popen", FakePopen):
-            self.assertTrue(self.common.spawn_background_ix_map(root))
+    def test_ix_missing_from_path_is_not_started_by_bare_name(self) -> None:
+        self.assertIsNone(self.run_ix(None, ["ix", "status"]))
+        self.assertEqual([], self.launches)
+        set_everywhere(self.common, "_ix_launcher", lambda: None)
+        with self.nt():
+            self.assertFalse(self.common.ix_available())
 
-        self.assertEqual([[WINDOWS_SHIM, "map", str(root), "--silent"]], seen)
+    def test_ix_available_uses_the_same_lookup(self) -> None:
+        set_everywhere(self.common, "_ix_launcher", lambda: BATCH)
+        with self.nt():
+            self.assertTrue(self.common.ix_available())
 
-    def test_non_ix_commands_are_left_alone(self) -> None:
-        with patch.object(self.common.shutil, "which", return_value=WINDOWS_SHIM):
-            self.assertEqual(["git", "status"], self.common.resolve_ix_argv(["git", "status"]))
-            self.assertEqual([], self.common.resolve_ix_argv([]))
-
-    def test_falls_back_to_the_bare_name_when_ix_is_not_installed(self) -> None:
-        # Not our error to invent: let the caller see the ordinary not-found.
-        with patch.object(self.common.shutil, "which", return_value=None):
-            self.assertEqual(["ix", "status"], self.common.resolve_ix_argv(["ix", "status"]))
+    def test_a_workspace_ix_is_never_resolved(self) -> None:
+        """PATH entries that are empty, `.` or relative are skipped, so the cwd never counts."""
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp).resolve()
+            for name in ("ix.bat", "ix.cmd", "ix.exe"):
+                (workspace / name).write_text("")
+            cwd = os.getcwd()
+            os.chdir(workspace)
+            try:
+                path_env = os.pathsep.join(["", ".", "sub"])
+                self.assertIsNone(self.common._resolve_ix_launcher(path_env=path_env))
+            finally:
+                os.chdir(cwd)
 
     def test_resolution_is_cached(self) -> None:
         calls = []
 
-        def counting_which(name):
-            calls.append(name)
-            return WINDOWS_SHIM
+        def counting(path_env=None):
+            calls.append(path_env)
+            return BATCH
 
-        with patch.object(self.common.shutil, "which", side_effect=counting_which):
+        with patch_everywhere(self.common, "_resolve_ix_launcher", side_effect=counting):
+            self.common._ix_launcher.cache_clear()
             for _ in range(5):
-                self.common.resolve_ix_argv(["ix", "status"])
-
+                self.common._ix_launcher()
         self.assertEqual(1, len(calls), "PATH lookup should happen once per process")
 
-    # ── the cost of resolving ────────────────────────────────────────────────
-    # Resolving is what makes the hooks work on Windows and also what makes this
-    # reachable: `ix.CMD` is a batch file, CreateProcess runs those through
-    # `cmd.exe /c`, and subprocess quotes an argument only when it contains
-    # whitespace. Before resolution a bare "ix" could not launch at all there.
+    def test_the_background_map_uses_the_launcher(self) -> None:
+        """Sent unattended with both streams discarded: nothing would show a failure."""
+        root = Path(tempfile.gettempdir()).resolve() / "a&whoami"
+        for launcher in (DIRECT, BATCH):
+            with self.subTest(kind=launcher[0]):
+                set_everywhere(self.common, "_ix_launcher", lambda launcher=launcher: launcher)
+                with patch.object(self.common.subprocess, "Popen") as popen, \
+                        patch.dict(os.environ, {"SystemRoot": r"C:\Windows"}), self.nt():
+                    self.assertTrue(self.common.spawn_background_ix_map(root))
+                args, kwargs = popen.call_args
+                self.assertEqual("1", kwargs["env"]["IX_AUTO_MAP"])
+                self.assertIn("creationflags", kwargs)
+                if launcher is DIRECT:
+                    self.assertEqual(([*DIRECT[1], "map", str(root), "--silent"],), args)
+                    self.assertIsNone(kwargs["executable"])
+                else:
+                    self.assertEqual(CMD_EXE, kwargs["executable"])
+                    self.assertIn(self.common.quote_batch_arg(str(root)), args[0])
+                    self.assertEqual("1", kwargs["env"]["NoDefaultCurrentDirectoryInExePath"])
 
-    def test_a_working_directory_ix_is_never_resolved(self) -> None:
-        """Resolution must not buy PATHEXT at the cost of the current directory.
-
-        On Windows shutil.which searches the CWD first unless
-        NoDefaultCurrentDirectoryInExePath is set, which by default it is not --
-        so a repo committing `ix.bat` at its root would be run by every hook on
-        open. A bare "ix" is immune (CreateProcess only appends `.exe`), so this
-        would be a hole resolution *created*. A PATH hit is absolute.
-        """
-        for relative in (r".\ix.BAT", "ix.CMD", r"sub\ix.bat"):
-            with self.subTest(relative):
-                with patch.object(
-                    self.common.shutil, "which", return_value=relative
-                ):
-                    self.common._ix_executable.cache_clear()
-                    self.assertEqual(
-                        ["ix", "status"],
-                        self.common.resolve_ix_argv(["ix", "status"]),
-                        "a relative resolution must be discarded, not executed",
-                    )
-        # Control: an absolute hit is still used, or the above passes vacuously.
-        with patch.object(self.common.shutil, "which", return_value=WINDOWS_SHIM):
-            self.common._ix_executable.cache_clear()
-            self.assertEqual(
-                [WINDOWS_SHIM, "status"], self.common.resolve_ix_argv(["ix", "status"])
-            )
-
-    def test_the_executable_itself_is_scanned(self) -> None:
-        """list2cmdline leaves an unquoted path alone, so `C:\\a&b\\ix.cmd` splits."""
-        self.assertNotEqual(
-            "", self.common.unsafe_for_cmd_shim([r"C:\a&b\ix.cmd", "status"])
-        )
-
-    def test_a_shell_metacharacter_stops_the_call(self) -> None:
-        for argument in (
-            "a&whoami",
-            "a|whoami",
-            "a>out",
-            "a<in",
-            "a^b",
-            'a"b',
-            "%USERNAME%",
-            "a!V!",
-            "a\rwhoami",
-            "a\nwhoami",
-        ):
-            with self.subTest(argument):
-                with patch.object(
-                    self.common.shutil, "which", return_value=WINDOWS_SHIM
-                ), patch.object(self.common.subprocess, "run") as run:
-                    self.common._ix_executable.cache_clear()
-                    result = self.common.run_command(["ix", "text", argument])
-                self.assertIsNone(result)
-                run.assert_not_called()
-
-    def test_the_background_map_stops_too(self) -> None:
-        """Sent unattended with both streams discarded: nothing would show it."""
-        clean = Path(tempfile.gettempdir()).resolve()
-        with patch.object(
-            self.common.shutil, "which", return_value=WINDOWS_SHIM
-        ), patch.object(self.common.subprocess, "Popen") as popen:
-            self.common._ix_executable.cache_clear()
-            self.assertFalse(self.common.spawn_background_ix_map(clean / "a&whoami"))
-            popen.assert_not_called()
-
-            self.assertTrue(self.common.spawn_background_ix_map(clean))
-            popen.assert_called_once()
-
-    def test_a_posix_path_is_never_refused(self) -> None:
-        """No cmd.exe, no shim, nothing to refuse — the guard must not fire.
-
-        `&` and `|` are legal in a POSIX filename, and this runs on every call.
-        """
-        for resolved in ("/usr/local/bin/ix", "/home/a&b/.local/bin/ix"):
-            with self.subTest(resolved):
-                self.assertEqual(
-                    "", self.common.unsafe_for_cmd_shim([resolved, "text", "a&b.py"])
-                )
-
-    def test_a_windows_shim_with_a_clean_argument_is_not_refused(self) -> None:
-        self.assertEqual(
-            "", self.common.unsafe_for_cmd_shim([WINDOWS_SHIM, "text", "src/app.py"])
-        )
+    def test_the_background_map_without_ix_starts_nothing(self) -> None:
+        set_everywhere(self.common, "_ix_launcher", lambda: None)
+        root = Path(tempfile.gettempdir())
+        with patch.object(self.common.subprocess, "Popen") as popen, self.nt():
+            self.assertFalse(self.common.spawn_background_ix_map(root))
+        popen.assert_not_called()
 
     def test_every_hook_argv_starts_with_ix(self) -> None:
-        """Guards the assumption resolve_ix_argv relies on.
+        """Guards the assumption run_command relies on.
 
         If a caller ever builds an argv some other way, it silently skips the
-        resolver and regresses on Windows only.
+        Windows launch and regresses on Windows only.
         """
         sources = list(HOOKS_DIR.glob("*.py")) + [INSTALLER_PATH]
         self.assertTrue(sources, "no hook sources found")
@@ -256,7 +222,7 @@ class IxArgvResolutionTest(unittest.TestCase):
                 head = argv.elts[0]
                 if isinstance(head, ast.Constant) and head.value == "ix":
                     offenders.append(f"{path.name}:{node.lineno}")
-        self.assertEqual([], offenders, "argv passed straight to subprocess without resolve_ix_argv")
+        self.assertEqual([], offenders, "argv passed straight to subprocess without run_command")
 
 
 class InstallerIxLaunchTest(unittest.TestCase):
