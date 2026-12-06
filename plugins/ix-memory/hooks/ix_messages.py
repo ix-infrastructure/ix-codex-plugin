@@ -8,7 +8,7 @@ import concurrent.futures
 import os
 from pathlib import Path
 
-from ix_lookup import describe_lookup, run_ix_lookup
+from ix_lookup import run_ix_lookup
 from ix_proc import run_ix_json, run_parallel
 from ix_shellparse import MIN_SEARCH_PATTERN_LENGTH, looks_plain_pattern, skip_read_path
 from ix_summaries import (
@@ -34,10 +34,9 @@ def build_search_message(pattern: str, cwd: str | Path | None) -> str | None:
 
     text_part = summarize_text_results(results.get("text"))
     locate_outcome, locate = results.get("locate") or ("error", None)
-    if locate_outcome == "ok":
-        locate_part = summarize_locate_results(locate)
-    else:
-        locate_part = describe_lookup(locate_outcome, locate, pattern)
+    # Silent unless confident: an ambiguous or not-found lookup adds nothing
+    # (no "did you mean", no "retry with --path"), only a resolved one does.
+    locate_part = summarize_locate_results(locate) if locate_outcome == "ok" else None
     if not text_part and not locate_part:
         return None
 
@@ -82,20 +81,9 @@ def build_read_message(file_path: str, cwd: str | Path | None) -> str | None:
         results.get("inventory")
     )
     risk_part = summarize_impact(impact if impact_outcome == "ok" else None)
-    # Both lookups resolve the same target, so one answer of theirs is enough.
-    # Ambiguity is left out: the model named an exact file, and the target ix
-    # found ambiguous is the hook's own (often just the basename), so "retry
-    # with --path" would be about a command the model never ran.
-    lookup_parts = [
-        part
-        for part in (
-            describe_lookup(outcome, payload, ix_query_target)
-            for outcome, payload in ((overview_outcome, overview), (impact_outcome, impact))
-            if outcome != "ambiguous"
-        )
-        if part
-    ][:1]
-    if not entity_part and not risk_part and not lookup_parts:
+    # Silent unless confident: a lookup that did not resolve (ambiguous, not
+    # found, failed) adds no line of its own.
+    if not entity_part and not risk_part:
         return None
 
     pieces = [f"[ix] {filename}"]
@@ -103,7 +91,6 @@ def build_read_message(file_path: str, cwd: str | Path | None) -> str | None:
         pieces.append(entity_part)
     if risk_part:
         pieces.append(risk_part)
-    pieces.extend(lookup_parts)
     pieces.append("Use ix read <symbol> to get just a symbol's source")
     return " | ".join(pieces[:1] + pieces[1:])
 
@@ -151,8 +138,8 @@ def build_write_warning(
         # would only point the model at a similarly named file.
         return None
     if outcome != "ok":
-        note = describe_lookup(outcome, impact, file_path)
-        return f"[ix] {filename}: impact not checked, {note}" if note else None
+        # Silent unless confident: no "impact not checked" or "did you mean".
+        return None
     if not isinstance(impact, dict):
         return None
 

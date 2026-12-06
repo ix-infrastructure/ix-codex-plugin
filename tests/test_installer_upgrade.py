@@ -321,11 +321,23 @@ class FreshInstall(InstallerHarness):
         else:
             self.assertEqual(SHIPPED_HOOKS_JSON.read_bytes(), (self.codex / "hooks.json").read_bytes())
         self.assertIn("trust the Ix hooks", result.stdout)
+        # No MCP server by default: its tools would be in every Codex request.
+        self.assertEqual([], self.mcp_calls())
+        self.assertNotIn("mcp_servers", self.config())
+        self.assertNotIn("MCP", result.stdout)
+
+    def test_fresh_install_with_mcp(self) -> None:
+        result = self.ok("--home", "--plugin", "--hooks", "--mcp")
         self.assertEqual(
             [["mcp", "install", "--host", "codex", "--format", "json"]], self.mcp_calls()
         )
         self.assertIn('command = "ix"', self.config())
         self.assertIn("Registered `ix mcp`", result.stdout)
+
+    def test_mcp_alone_registers_only_the_server(self) -> None:
+        self.ok("--home", "--mcp")
+        self.assertEqual(1, len(self.mcp_calls()))
+        self.assertFalse((self.codex / "hooks.json").exists())
 
 
 class Reinstall(InstallerHarness):
@@ -357,7 +369,7 @@ class Upgrade(InstallerHarness):
     def test_from_a_pre_24_install(self) -> None:
         """2.4.1: copied server.py registered by hand, codex_hooks flag, `-lc`, `Bash`."""
         self.synthesize("2.4.1", legacy_mcp=True)
-        result = self.ok()
+        result = self.ok("--home", "--plugin", "--hooks", "--mcp")
         self.assert_current_install()
 
         self.assertIn("--force", self.mcp_calls()[0], "the stale server.py entry needs --force")
@@ -369,6 +381,17 @@ class Upgrade(InstallerHarness):
         self.assertIn("written by an older installer", result.stdout)
         self.assertIn("trust the Ix hooks", result.stdout)
 
+    def test_from_a_pre_24_install_without_mcp(self) -> None:
+        """The default upgrade leaves the old registration and its file, and says how to go on."""
+        self.synthesize("2.4.1", legacy_mcp=True)
+        result = self.ok()
+        self.assert_current_install()
+        self.assertEqual([], self.mcp_calls())
+        self.assertIn("server.py", self.config())
+        self.assertTrue((self.codex / "mcp" / "server.py").exists(), "Codex still launches it")
+        self.assertIn("Re-run with --mcp", result.stdout)
+        self.assertIn("codex mcp remove ix-memory", result.stdout)
+
     def test_from_2_4_2(self) -> None:
         self.synthesize("2.4.2")
         self.ok()
@@ -378,6 +401,8 @@ class Upgrade(InstallerHarness):
         self.synthesize("2.4.3")
         self.ok()
         self.assert_current_install()
+        self.assertEqual([], self.mcp_calls(), "no MCP registration by default")
+        self.ok("--home", "--plugin", "--hooks", "--mcp")
         self.assertNotIn("--force", self.mcp_calls()[0], "nothing stale to replace")
 
     def test_from_a_2_4_x_windows_install(self) -> None:
@@ -444,23 +469,46 @@ class UsersOwnHooks(InstallerHarness):
 
 
 class Mcp(InstallerHarness):
+    """`--mcp`, which is opt-in: the default install registers no MCP server."""
+
+    def test_an_existing_ix_mcp_registration_is_left_and_explained(self) -> None:
+        """An upgrade over a default install of an earlier version."""
+        self.ok("--home", "--plugin", "--hooks", "--mcp")
+        before = self.config()
+        result = self.ok()
+        self.assertEqual(before, self.config(), "the registration is left in place")
+        self.assertEqual(1, len(self.mcp_calls()), "no second `ix mcp install`")
+        self.assertIn("left in place", result.stdout)
+        self.assertIn("codex mcp remove ix-memory", result.stdout)
+        self.assertEqual(1, result.stdout.count("codex mcp remove ix-memory"), "one line")
+
+    def test_a_foreign_server_is_not_touched_or_mentioned_by_default(self) -> None:
+        mine = '[mcp_servers.ix-memory]\ncommand = "node"\nargs = ["/opt/other/server.js"]\n'
+        (self.codex / "config.toml").write_text(mine, encoding="utf-8")
+        for args in ((), ("--home", "--force")):
+            with self.subTest(args=args):
+                result = self.ok(*args)
+                self.assertEqual(mine, self.config())
+                self.assertEqual([], self.mcp_calls())
+                self.assertNotIn("codex mcp remove", result.stdout)
+
     def test_ix_missing_is_a_warning_and_the_old_server_is_kept(self) -> None:
         """Nothing replaced the registration, so the file it launches must stay."""
         self.synthesize("2.4.1", legacy_mcp=True)
-        result = self.ok(ix=False)
+        result = self.ok("--home", "--plugin", "--hooks", "--mcp", ix=False)
         self.assert_current_install()
         self.assertIn("install the Ix CLI", result.stdout)
         self.assertTrue((self.codex / "mcp" / "server.py").exists())
         self.assertEqual([], self.mcp_calls())
 
     def test_a_failing_ix_mcp_install_is_reported(self) -> None:
-        result = self.ok(FAKE_IX_MODE="fail")
+        result = self.ok("--home", "--plugin", "--hooks", "--mcp", FAKE_IX_MODE="fail")
         self.assertIn("failed (exit 1)", result.stdout)
         self.assertIn("codex mcp add exploded", result.stdout)
         self.assert_current_install(synthesized=False)
 
     def test_a_hanging_ix_mcp_install_is_stopped(self) -> None:
-        result = self.ok(FAKE_IX_MODE="hang", IX_CODEX_MCP_TIMEOUT="1")
+        result = self.ok("--home", "--plugin", "--hooks", "--mcp", FAKE_IX_MODE="hang", IX_CODEX_MCP_TIMEOUT="1")
         self.assertIn("did not finish within 1s", result.stdout)
         self.assert_current_install(synthesized=False)
 
@@ -469,16 +517,16 @@ class Mcp(InstallerHarness):
             '[mcp_servers.ix-memory]\ncommand = "node"\nargs = ["/opt/other/server.js"]\n',
             encoding="utf-8",
         )
-        result = self.ok()
+        result = self.ok("--home", "--plugin", "--hooks", "--mcp")
         self.assertIn("left alone", result.stdout)
         self.assertIn("/opt/other/server.js", self.config())
-        self.ok("--home", "--force")
+        self.ok("--home", "--plugin", "--hooks", "--mcp", "--force")
         self.assertIn('command = "ix"', self.config())
 
     @unittest.skipIf(tomllib is None, "the fallback proves its edit with tomllib")
     def test_a_cli_without_force_gets_the_entry_rewritten(self) -> None:
         self.synthesize("2.4.1", legacy_mcp=True)
-        result = self.ok(FAKE_IX_MODE="noforce")
+        result = self.ok("--home", "--plugin", "--hooks", "--mcp", FAKE_IX_MODE="noforce")
         parsed = tomllib.loads(self.config())
         entry = parsed["mcp_servers"]["ix-memory"]
         # As `ix mcp install` writes it: the bare name, or on Windows the

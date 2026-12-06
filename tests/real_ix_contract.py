@@ -217,14 +217,18 @@ class RealIxContract(unittest.TestCase):
 
     # ── 5. the installer, and the hooks exactly as it wires them for Codex ──
 
-    def host_env(self, state: Path) -> dict[str, str]:
+    # The hooks' opt-in switches; host_env scrubs them unless a test asks.
+    SWITCHES_ON = {"IX_CODEX_HINTS": "1", "IX_CODEX_SEARCH_HINTS": "1"}
+
+    def host_env(self, state: Path, switches: dict[str, str] | None = None) -> dict[str, str]:
         # No `codex` on PATH, as on a CI runner, so `ix mcp install` has one
         # deterministic answer; ix, node, python and git stay reachable.
         path = [
             entry for entry in os.environ.get("PATH", "").split(os.pathsep)
             if entry and not (Path(entry) / "codex").exists()
         ]
-        return {**os.environ, "PATH": os.pathsep.join(path), "XDG_STATE_HOME": str(state)}
+        env = {k: v for k, v in os.environ.items() if k not in self.SWITCHES_ON}
+        return {**env, **(switches or {}), "PATH": os.pathsep.join(path), "XDG_STATE_HOME": str(state)}
 
     def install(self, *extra: str) -> tuple[subprocess.CompletedProcess[str], dict]:
         result = subprocess.run(
@@ -260,7 +264,9 @@ class RealIxContract(unittest.TestCase):
         self.assertNotIn("has no --force", output)
         self.assertIn("the Codex CLI (`codex`) is not on PATH", result.stdout, result.stdout)
 
-    def run_hook(self, hooks: dict, event: str, payload: dict, state: Path) -> subprocess.CompletedProcess[str]:
+    def run_hook(
+        self, hooks: dict, event: str, payload: dict, state: Path, switches: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         """Run the command hooks.json registers for `event`, the way Codex does."""
         command = hooks["hooks"][event][0]["hooks"][0]["command"]
         return subprocess.run(
@@ -268,7 +274,7 @@ class RealIxContract(unittest.TestCase):
             shell=True,
             input=json.dumps({"cwd": str(self.repo), "session_id": "real-ix", "hook_event_name": event, **payload}),
             cwd=self.repo,
-            env=self.host_env(state),
+            env=self.host_env(state, switches),
             capture_output=True,
             text=True,
             timeout=60,
@@ -294,7 +300,10 @@ class RealIxContract(unittest.TestCase):
         }
         for event, extra in events.items():
             with self.subTest(event=event):
-                payload = self.assert_protocol(event, self.run_hook(hooks, event, extra, state))
+                # Switched on, so each hook reaches its health check.
+                payload = self.assert_protocol(
+                    event, self.run_hook(hooks, event, extra, state, self.SWITCHES_ON)
+                )
                 self.assertIsNone(payload, f"{event} spoke although ix is not healthy")
         self.assertTrue((state / "ix-codex-plugin" / "ix-status.json").is_file(), "the hooks never ran")
         stop = self.assert_protocol("Stop", self.run_hook(hooks, "Stop", {}, state))
@@ -311,12 +320,31 @@ class RealIxContract(unittest.TestCase):
         result = self.run_hook(
             hooks, "PreToolUse",
             {"tool_name": "Bash", "tool_input": {"command": "rg frobnicate_widget"}},
-            state,
+            state, {"IX_CODEX_SEARCH_HINTS": "1"},
         )
         payload = self.assert_protocol("PreToolUse", result)
         self.assertIsNotNone(payload, f"no interception; stderr: {result.stderr}")
         context = payload["hookSpecificOutput"]["additionalContext"]
         self.assertIn("text hits in widget.py", context)
+
+    def test_default_hooks_print_nothing_against_the_real_cli(self) -> None:
+        """Switches unset, ix healthy (cached), a symbol ix can find: nothing for the model."""
+        _, hooks = self.install()
+        state = self.tmp / "state-default"
+        cache_dir = state / "ix-codex-plugin"
+        cache_dir.mkdir(parents=True, mode=0o700)
+        (cache_dir / "ix-status.json").write_text(json.dumps({"timestamp": time.time(), "ok": True}))
+        events = {
+            "SessionStart": {"source": "startup"},
+            "UserPromptSubmit": {"prompt": "fix frobnicate_widget"},
+            "PreToolUse": {"tool_name": "Bash", "tool_input": {"command": "rg frobnicate_widget"}},
+            "PostToolUse": {"tool_name": "Bash", "tool_input": {"command": "echo hi > out.txt"}},
+        }
+        for event, extra in events.items():
+            with self.subTest(event=event):
+                payload = self.assert_protocol(event, self.run_hook(hooks, event, extra, state))
+                self.assertIsNone(payload, f"{event} spoke with every switch off")
+        self.assertEqual({"continue": True}, self.assert_protocol("Stop", self.run_hook(hooks, "Stop", {}, state)))
 
 
 VALID_OPTION_VALUES = {"--by": "dependents", "--kind": "class"}

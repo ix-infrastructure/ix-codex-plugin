@@ -38,7 +38,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from hook_namespace import patch_everywhere, point_caches_at
+from hook_namespace import patch_everywhere, point_caches_at, switches_on
 
 REPO = Path(__file__).resolve().parents[1]
 HOOKS_DIR = REPO / "plugins" / "ix-memory" / "hooks"
@@ -211,7 +211,13 @@ class StrictIx:
 
 
 class HookOutputProtocolTest(unittest.TestCase):
+    """What the hooks print when switched on (IX_CODEX_HINTS, IX_CODEX_SEARCH_HINTS).
+
+    Off, the default, they print nothing: test_prefix_budget.DefaultSilenceTest.
+    """
+
     def setUp(self) -> None:
+        switches_on(self)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
@@ -318,6 +324,8 @@ class PreToolUseClassifiesFirstTest(unittest.TestCase):
     )
 
     def setUp(self) -> None:
+        # With the hints on: off, the hook returns before it even classifies.
+        switches_on(self)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)

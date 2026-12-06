@@ -6,13 +6,22 @@ This repo ports the `ix-claude-plugin` hook model into Codex's hook runtime.
 
 | Codex Event | Script | Purpose |
 |---|---|---|
-| `SessionStart` | `hooks/session_start.py` | Inject the Ix operating model and graph-first rules |
-| `UserPromptSubmit` | `hooks/user_prompt_submit.py` | Inject `ix briefing` once per 10 minutes when Ix Pro is available |
-| `PreToolUse` (`Bash\|apply_patch`) | `hooks/pre_tool_use.py` | Pre-edit blast-radius warning + front-run shell search/read with Ix summaries |
+| `SessionStart` | `hooks/session_start.py` | Nothing by default. `IX_CODEX_HINTS=1`: short Ix guidance and the plugin version line |
+| `UserPromptSubmit` | `hooks/user_prompt_submit.py` | Nothing by default. `IX_CODEX_HINTS=1`: inject `ix briefing` once per 10 minutes when Ix Pro is available |
+| `PreToolUse` (`Bash\|apply_patch`) | `hooks/pre_tool_use.py` | Nothing by default. `IX_CODEX_HINTS=1`: pre-edit blast-radius warning; `IX_CODEX_SEARCH_HINTS=1`: front-run shell search/read with Ix summaries |
 | `PostToolUse` (`Bash\|apply_patch`) | `hooks/post_tool_use.py` | After a detected file write, request the guarded repository map (below) |
 | `Stop` | `hooks/stop.py` | After each response, request the guarded repository map (below) |
 
 The scripts live in the plugin, `plugins/ix-memory/hooks/`, beside the `hooks.json` Codex runs them from (below); a `--hooks` install copies them to `.codex/hooks/`. The five hooks share helpers in `ix_*.py`, one module per concern: `ix_hookio` (stdin/stdout), `ix_once` (one run per event when two copies are registered), `ix_winlaunch` (starting `ix` and `git` on Windows: found on PATH, never in the workspace; the installer's `ix.cmd` layout started as `node` directly, anything else through cmd.exe with quoting that keeps every argument intact), `ix_proc` (running `ix`, output parsing), `ix_workspace` (git root, never `$HOME`), `ix_state` (caches), `ix_probes` (health and Pro), `ix_lookup`, `ix_shellparse`, `ix_patchparse`, `ix_summaries`, `ix_messages` and `ix_automap`. The hooks import them through `common.py`, which loads them from its own directory (symlinks resolved) and re-exports every name. A copy missing one of them makes every hook a silent no-op that prints a one-line hint on stderr. A `--hooks` install copies every `plugins/ix-memory/hooks/*.py`, so a normal install or upgrade picks them up.
+
+## Defaults and switches
+
+The hooks follow the output contract in `AGENTS.md`: nothing in the model's input by default, and silent unless Ix is confident. Off, `session_start.py`, `user_prompt_submit.py` and `pre_tool_use.py` return before reading the event or starting `git` or `ix`. Only `1` turns a switch on:
+
+- `IX_CODEX_HINTS=1`: the session-start guidance, the Ix Pro briefing, and the pre-edit warning.
+- `IX_CODEX_SEARCH_HINTS=1`: the search and read hints.
+
+`post_tool_use.py` and `stop.py` stay on: they request the guarded background map and print nothing for the model (`Stop` prints `{"continue": true}`). `tests/test_prefix_budget.py` checks all of this.
 
 ## Host Protocol (Codex 0.155.1)
 
@@ -44,9 +53,9 @@ The MCP tools come from the Ix CLI's own server, `ix mcp`. The plugin ships no M
 
 `ix mcp install --host codex` registers `ix mcp` with Codex as the `ix-memory` server (`codex mcp add` writes it to `~/.codex/config.toml`, or `$CODEX_HOME/config.toml` when that is set).
 
-The installer's `--mcp` step runs that command with a time limit and reports the outcome in one line: registered, already registered, a different `ix-memory` server left alone (`--force` replaces it), or no `codex` on PATH.
+The installer registers it only with `--mcp` (opt-in: the server's tool definitions and instructions are sent with every Codex request). That step runs the command with a time limit and reports the outcome in one line: registered, already registered, a different `ix-memory` server left alone (`--force` replaces it), or no `codex` on PATH. Without `--mcp`, an existing `ix mcp` registration is left in place and the installer prints how to remove it (`codex mcp remove ix-memory`).
 
-Versions up to 2.4.1 copied a Python server to `.codex/mcp/server.py`. An upgrade replaces that registration with `ix mcp` and removes the old files.
+Versions up to 2.4.1 copied a Python server to `.codex/mcp/server.py`. An upgrade with `--mcp` replaces that registration with `ix mcp` and removes the old files; without it, both stay and the installer says so.
 
 ## Agent Playbooks
 
@@ -54,22 +63,22 @@ The five playbooks in `agents/` are reference text, kept for parity with `ix-cla
 
 ## What The PreToolUse Hook Does
 
-**Write detection (pre-edit gate):**
+**Write detection (pre-edit gate; `IX_CODEX_HINTS=1`):**
 - For `apply_patch`: every file the patch adds, updates, deletes or moves to
 - For `Bash`: output redirections (`>`, `>>`), `tee` invocations, and editor commands
 - When a write target is detected, runs `ix impact <file>` before the tool executes (the first 3 files, in parallel)
 - Injects a one-line blast-radius warning if risk is medium/high/critical with 3+ dependents
 - Never blocks the command — always advisory
 
-**Search interception:**
+**Search interception (`IX_CODEX_SEARCH_HINTS=1`):**
 - For `grep` and `rg` commands: extracts the search pattern, runs `ix text` + `ix locate`, injects a one-line graph-aware summary
 
-**Read interception:**
+**Read interception (`IX_CODEX_SEARCH_HINTS=1`):**
 - For read-style commands (`cat`, `sed`, `head`, `tail`, `awk`): extracts the target file path, runs `ix inventory` + `ix overview` + `ix impact`, injects a one-line summary
 
 **Priority order:** write detection → search interception → read interception (first match wins).
 
-**When a lookup has no results:** `ix locate`, `ix overview` and `ix impact` exit 2 (ambiguous target), 3 (not found) or 4 (workspace not mapped) with a JSON record on stdout; older ix exits 1 with the same record. The hook passes that answer on in one line instead of dropping it: the first 5 candidates and a hint to retry with `--path` (with `--pick <n>` too when ix numbers the candidates itself; the hook never numbers them), or the suggestions for a target it could not find. A not-found with no suggestions adds nothing, and so does a not-found for a file that a write is creating (looked for relative to the directory the command runs in). The read hook leaves ambiguity out: the model named an exact file, and the read hook often asks ix about just the basename, so a same-named file elsewhere is not news. A workspace that is not mapped adds nothing: these hooks run on every grep, read and write, and mapping is the user's call. Any other failure stays silent, as before.
+**When a lookup has no results:** `ix locate`, `ix overview` and `ix impact` exit 2 (ambiguous target), 3 (not found) or 4 (workspace not mapped) with a JSON record on stdout; older ix exits 1 with the same record. The hooks read those records as answers, not failures, and add nothing for them: no candidate list, no "did you mean", no "impact not checked". A search hint with text hits still carries the hits; a lookup that did not resolve adds no line of its own. Any other failure stays silent too.
 
 ## What The PostToolUse Hook Does
 
@@ -96,7 +105,7 @@ Hook caches and debounce stamps live in `${XDG_STATE_HOME:-~/.local/state}/ix-co
 | Grep/Glob tool interception | Dedicated `Grep`/`Glob` matchers | Bash command parse only | Same limitation as write detection |
 | `file_path` in PreToolUse event | Direct from `tool_input.file_path` | Parsed from the patch, or from the Bash command string | Bash parsing is less reliable for complex pipelines |
 | First-class agent delegation | Yes | Not installed | `agents/*.md` are reference text; the `$ix-*` skills cover the workflows |
-| MCP tools | Via hooks settings | From `ix mcp` | Registered by the installer's MCP step |
+| MCP tools | Not registered | From `ix mcp` | Opt-in: the installer's `--mcp` step |
 
 ## Safety Model
 

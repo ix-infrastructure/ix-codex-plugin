@@ -135,12 +135,25 @@ Included playbooks:
 
 ---
 
+## Output contract
+
+Rules for every hook, the installers and every shipped asset. `tests/test_prefix_budget.py` enforces them.
+
+1. **Zero prefix by default.** No SessionStart text, no per-prompt text, no MCP server registered, no skill description in the model's skills list (each skill's `agents/openai.yaml` sets `policy.allow_implicit_invocation: false`; `$name` still runs it). With Ix installed, mapped and healthy, a session where Ix has nothing confident to say has the same model input as one without the plugin.
+2. **Silent unless confident.** A hook prints nothing when Ix has no confident answer, is ambiguous, failed, timed out, or the backend is down; when the project isn't mapped; when ix is missing or too old. No "impact not checked", "did you mean" or candidate lists to the model.
+3. **Replace, don't append.** Where Ix's version of a command's output is shorter and still sufficient, the hook replaces it: Codex applies a PreToolUse command rewrite only with `permissionDecision: "allow"`, so only under `permission_mode: bypassPermissions`, never in a mode that asks. A replacement is never longer than the original; if Ix can't do that, it prints nothing.
+4. **Appending only for facts the command's output can't contain**, and only behind an opt-in switch, when Ix is confident, under a hard cap (~300 tokens), each fact once per session.
+5. **Background work stays on.** The automatic map after writes and at Stop prints nothing and costs no tokens.
+6. **Off means no process.** A switched-off hook returns before reading the event or starting `git` or `ix`.
+
+Switches (only `1` turns one on): `IX_CODEX_HINTS` (session-start guidance, Pro briefing, pre-edit warning), `IX_CODEX_SEARCH_HINTS` (search and read hints). The installer's `--mcp` registers `ix mcp`.
+
 ## Hook Notes
 
-The Codex hook bundle mirrors the Claude plugin where Codex exposes an equivalent event:
-- `SessionStart` injects Ix operating guidance
-- `UserPromptSubmit` injects the Ix Pro briefing once per 10 minutes
-- `PreToolUse` for `Bash` front-runs `grep`/`rg` and read-style shell commands with Ix context, and for `Bash` writes and `apply_patch` edits warns about high-impact files
+The Codex hook bundle mirrors the Claude plugin where Codex exposes an equivalent event. By default only the background refresh does anything; the rest is opt-in:
+- `SessionStart` injects short Ix guidance (`IX_CODEX_HINTS=1`)
+- `UserPromptSubmit` injects the Ix Pro briefing once per 10 minutes (`IX_CODEX_HINTS=1`)
+- `PreToolUse` for `Bash` front-runs `grep`/`rg` and read-style shell commands with Ix context (`IX_CODEX_SEARCH_HINTS=1`), and for `Bash` writes and `apply_patch` edits warns about high-impact files (`IX_CODEX_HINTS=1`)
 - `Stop` (and `PostToolUse` after a detected write) refreshes an already-mapped git repository in the background — `ix map <root> --silent`, never `$HOME`, debounced per repository
 
 Current Codex limitations:
@@ -161,9 +174,9 @@ plugins/ix-memory/
     hooks.json                  - hook event mapping Codex runs from the plugin ($PLUGIN_ROOT)
     common.py                   - what the hooks import; loads and re-exports the ix_*.py helpers
     ix_*.py                     - shared helpers, one module per concern (state, process, lookup, parsing, auto-map, once-per-event)
-    session_start.py            - startup guidance
-    user_prompt_submit.py       - Ix Pro briefing injection
-    pre_tool_use.py             - Bash search/read interception, pre-edit impact warning
+    session_start.py            - startup guidance (IX_CODEX_HINTS=1; silent by default)
+    user_prompt_submit.py       - Ix Pro briefing injection (IX_CODEX_HINTS=1)
+    pre_tool_use.py             - Bash search/read interception (IX_CODEX_SEARCH_HINTS=1), pre-edit impact warning (IX_CODEX_HINTS=1)
     post_tool_use.py            - post-edit background refresh
     stop.py                     - background graph refresh
     _launch.py                  - Windows launcher for the --hooks install
@@ -175,6 +188,7 @@ plugins/ix-memory/
     ix-debug/SKILL.md           - root cause analysis
     ix-architecture/SKILL.md    - structural health
     ix-docs/SKILL.md            - narrative-first docs
+    */agents/openai.yaml        - policy.allow_implicit_invocation: false (hidden from the model; $name runs it)
 
 .codex/
   hooks.json                    - the same mapping for `--hooks` (Codex without plugin hooks); runs .codex/hooks/*.py

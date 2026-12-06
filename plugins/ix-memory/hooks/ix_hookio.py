@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -48,6 +49,18 @@ def read_event() -> dict:
     if payload.get("session_id") and payload.get("hook_event_name") and not first_delivery(raw):
         raise SystemExit(0)  # another copy of these hooks is handling it
     return payload
+
+
+def hints_enabled() -> bool:
+    """IX_CODEX_HINTS=1: the session-start guidance, the Ix Pro briefing and the
+    pre-edit warning. Off by default: each is text in the model's input."""
+    return os.environ.get("IX_CODEX_HINTS", "") == "1"
+
+
+def search_hints_enabled() -> bool:
+    """IX_CODEX_SEARCH_HINTS=1: Ix context next to a grep/rg or a file read.
+    Off by default: it is added to the command's own output, not in its place."""
+    return os.environ.get("IX_CODEX_SEARCH_HINTS", "") == "1"
 
 
 def emit_json(payload: dict) -> None:

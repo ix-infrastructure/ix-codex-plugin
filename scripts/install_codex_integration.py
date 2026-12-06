@@ -110,7 +110,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--mcp",
         action="store_true",
-        help="Register the Ix CLI's MCP server (`ix mcp`) with Codex",
+        help=(
+            "Register the Ix CLI's MCP server (`ix mcp`) with Codex. Opt-in: its tools "
+            "are listed in every Codex request, used or not"
+        ),
     )
     parser.add_argument(
         "--mode",
@@ -139,9 +142,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     args = parser.parse_args(argv)
     if not args.plugin and not args.hooks and not args.mcp:
+        # No MCP by default: an MCP server's tool definitions and instructions
+        # are in the model's input on every request, whether or not Ix has
+        # anything to say (AGENTS.md, "Output contract"). --mcp opts in.
         args.plugin = True
         args.hooks = True
-        args.mcp = True
     return args
 
 
@@ -645,6 +650,28 @@ def stale_mcp_registration(config_path: Path) -> str | None:
         if isinstance(word, str) and _LEGACY_SERVER_RE.search(word.strip()):
             return word.strip()
     return None
+
+
+_IX_LAUNCHER_NAMES = {"ix", "ix.cmd", "ix.exe", "ix.ps1", "ix.bat"}
+
+
+def ix_mcp_registration(config_path: Path) -> bool:
+    """True when `[mcp_servers.ix-memory]` launches `ix mcp`: what `--mcp` registers.
+
+    The command is `ix` or a path to it (an `ix.CMD` shim on Windows), and the
+    first argument is `mcp`. Anything else under that name is not ours.
+    """
+    config = _load_toml(config_path)
+    servers = config.get("mcp_servers") if config else None
+    entry = servers.get(PLUGIN_NAME) if isinstance(servers, dict) else None
+    if not isinstance(entry, dict):
+        return False
+    command = entry.get("command")
+    args = entry.get("args")
+    if not isinstance(command, str) or not isinstance(args, list) or not args:
+        return False
+    name = re.split(r"[/\\]", command.strip())[-1].lower()
+    return name in _IX_LAUNCHER_NAMES and args[0] == "mcp"
 
 
 _MCP_TABLE_RE = re.compile(
@@ -1747,6 +1774,20 @@ def main(argv: list[str] | None = None) -> int:
                 warn(f"MCP registration: {outcome.message}")
         for path in remove_legacy_mcp_files(target_root, codex_config_path()):
             print(f"Removed the old MCP server file {path}.")
+    elif stale_mcp_registration(codex_config_path()):
+        print(
+            "An older install's MCP server (ix-memory, its own server.py) is still registered and "
+            "was left in place. Re-run with --mcp to replace it with `ix mcp`, or remove it: "
+            "codex mcp remove ix-memory"
+        )
+    elif ix_mcp_registration(codex_config_path()):
+        # An earlier install registered it by default. Left in place -- removing
+        # what the user may rely on is their call -- with one line on how.
+        print(
+            "An earlier install registered `ix mcp` as an MCP server (ix-memory); it was left "
+            "in place. Its tools are sent with every Codex request. To remove it: "
+            "codex mcp remove ix-memory"
+        )
 
     return 0
 

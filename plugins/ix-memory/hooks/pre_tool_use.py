@@ -13,15 +13,24 @@ from common import (
     extract_search_pattern,
     files_written,
     find_workspace_root,
+    hints_enabled,
     ix_healthy,
     MIN_SEARCH_PATTERN_LENGTH,
     model_context,
     read_event,
+    search_hints_enabled,
     skip_read_path,
 )
 
 
 def main() -> None:
+    # Everything this hook says is added next to a tool's own output, so all of
+    # it is opt-in: write warnings with IX_CODEX_HINTS=1, search and read hints
+    # with IX_CODEX_SEARCH_HINTS=1. Both off (the default): exit before reading
+    # the event or starting a process.
+    hints, search_hints = hints_enabled(), search_hints_enabled()
+    if not hints and not search_hints:
+        return
     event = read_event()
     tool_input = event.get("tool_input")
     command = str(tool_input.get("command") or "") if isinstance(tool_input, dict) else ""
@@ -34,8 +43,12 @@ def main() -> None:
     # must not pay for `git rev-parse` or a slow `ix status`. The classifiers
     # are pure string functions.
     write_paths = files_written(event)
+    if write_paths and not hints:
+        return
     pattern = file_path = None
     if not write_paths and event.get("tool_name") != APPLY_PATCH_TOOL:
+        if not search_hints:
+            return
         # Search and read interception are about shell commands; a patch that
         # names no file has nothing for them to look at.
         pattern = extract_search_pattern(command)

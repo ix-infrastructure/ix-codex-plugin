@@ -115,12 +115,50 @@ class PluginOnlyRunTest(unittest.TestCase):
         self.home.mkdir()
         _fake_ix(self.root / "bin")
         self.env = {
-            **os.environ,
+            **{k: v for k, v in os.environ.items() if not k.startswith("IX_CODEX_")},
             "HOME": str(self.home),
             "XDG_STATE_HOME": str(self.root / "state"),
             "PLUGIN_ROOT": str(self.plugin),
             "PATH": os.pathsep.join([str(self.root / "bin"), os.environ.get("PATH", "")]),
+            # The opt-in output is what this test checks reaches Codex;
+            # test_default_install_prints_nothing_but_stop runs without it.
+            "IX_CODEX_HINTS": "1",
+            "IX_CODEX_SEARCH_HINTS": "1",
         }
+
+    CASES = {
+        "SessionStart": {"source": "startup"},
+        "UserPromptSubmit": {"prompt": "where is main defined?"},
+        "PreToolUse": {"tool_name": "Bash", "tool_input": {"command": "rg -n main_loop"}},
+        "PostToolUse": {
+            "tool_name": "Bash",
+            "tool_input": {"command": "echo hi > notes.txt"},
+            "tool_response": "",
+        },
+        "Stop": {"stop_hook_active": False},
+    }
+
+    def test_default_install_prints_nothing_but_stop(self) -> None:
+        """Switches unset: every hook but Stop's `{"continue": true}` prints nothing."""
+        for name in ("IX_CODEX_HINTS", "IX_CODEX_SEARCH_HINTS"):
+            self.env.pop(name)
+        extra_cases = {
+            "PreToolUse": [
+                {"tool_name": "Bash", "tool_input": {"command": "cat src/main.py"}},
+                {"tool_name": "Bash", "tool_input": {"command": "echo x > src/main.py"}},
+                {"tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Update File: a.py\n@@\n-x\n+y\n*** End Patch\n"}},
+            ],
+            "SessionStart": [{"source": "resume"}],
+        }
+        for event, extra in self.CASES.items():
+            for case in [extra, *extra_cases.get(event, [])]:
+                with self.subTest(event=event, case=case):
+                    result = self.run_hook(event, case)
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    if event == "Stop":
+                        self.assertEqual({"continue": True}, json.loads(result.stdout))
+                    else:
+                        self.assertEqual("", result.stdout.strip())
 
     def run_hook(self, event: str, extra: dict) -> subprocess.CompletedProcess[str]:
         _, hook = _handlers(self.plugin / "hooks" / "hooks.json")[event]
@@ -142,19 +180,8 @@ class PluginOnlyRunTest(unittest.TestCase):
         )
 
     def test_all_five_hooks_run_from_the_plugin_alone(self) -> None:
-        cases = {
-            "SessionStart": {"source": "startup"},
-            "UserPromptSubmit": {"prompt": "where is main defined?"},
-            "PreToolUse": {"tool_name": "Bash", "tool_input": {"command": "rg -n main_loop"}},
-            "PostToolUse": {
-                "tool_name": "Bash",
-                "tool_input": {"command": "echo hi > notes.txt"},
-                "tool_response": "",
-            },
-            "Stop": {"stop_hook_active": False},
-        }
         outputs = {}
-        for event, extra in cases.items():
+        for event, extra in self.CASES.items():
             result = self.run_hook(event, extra)
             self.assertEqual(0, result.returncode, f"{event}: {result.stderr}")
             self.assertNotIn("Traceback", result.stderr, event)

@@ -35,7 +35,7 @@ Usage:
 Behavior:
   - Fetches the requested ref of ix-codex-plugin into $SourceDir
   - Runs scripts/install_codex_integration.py from that checkout
-  - Defaults to: --home --plugin --hooks --mcp
+  - Defaults to: --home --plugin --hooks (no MCP server; add --mcp to register the ix mcp server)
 
 Options:
   --ref <ref>    Branch, tag or full commit SHA to install (overrides IX_CODEX_REF)
@@ -238,7 +238,6 @@ function Ensure-Defaults([string[]]$Arguments) {
     if (-not $hasAction) {
         $result.Add("--plugin")
         $result.Add("--hooks")
-        $result.Add("--mcp")
     }
     foreach ($arg in $Arguments) { $result.Add($arg) }
     return $result.ToArray()

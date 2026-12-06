@@ -28,7 +28,8 @@ Flags:
 
 Notes:
   - If none of --plugin, --hooks, or --mcp is passed, the installer defaults to
-    --plugin --hooks --mcp.
+    --plugin --hooks. --mcp is opt-in: the MCP server's tools are listed in every
+    Codex request, used or not.
   - Re-running upgrades in place; --force is not needed for that.
   - --plugin does not activate the plugin in Codex. Restart Codex, then install or enable
     'ix-memory' from the marketplace before its skills appear.

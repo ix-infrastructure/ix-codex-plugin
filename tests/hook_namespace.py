@@ -84,3 +84,25 @@ def fake_ix_through_subprocess_run(common) -> None:
         )
 
     set_everywhere(common, "_run_windows", run)
+
+
+# The hooks' opt-in switches. Every test starts with them scrubbed (a developer
+# who exports one must not change what a test sees); the tests of opt-in
+# behaviour turn them on with switches_on().
+OPT_IN_SWITCHES = ("IX_CODEX_HINTS", "IX_CODEX_SEARCH_HINTS")
+
+
+def switches_off(testcase) -> None:
+    """Scrub every opt-in switch from os.environ for the rest of this test."""
+    patcher = patch.dict(os.environ)
+    patcher.start()
+    testcase.addCleanup(patcher.stop)
+    for name in OPT_IN_SWITCHES:
+        os.environ.pop(name, None)
+
+
+def switches_on(testcase) -> None:
+    """Every opt-in switch set to 1 for the rest of this test."""
+    switches_off(testcase)
+    for name in OPT_IN_SWITCHES:
+        os.environ[name] = "1"

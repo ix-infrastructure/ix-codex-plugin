@@ -9,10 +9,12 @@ ambiguous target (with `candidates`), 3 for one it could not find (with
 on stdout. Exit 1 stays the real error. Before #853 all four exited 1 with the
 same records, so a record on exit 1 is read the same way.
 
-The hooks used to drop stdout on any non-zero exit, so the model never saw the
-candidates it needed to retry with `--pick` / `--path`. These tests fake each
-exit and check what reaches the model -- and that `status`, `briefing` and the
-automatic map, which rely on "non-zero means no answer", are untouched.
+The lookup helper reads those records as answers. The opt-in hints stay silent
+on all of them (AGENTS.md, "Output contract": no "did you mean", no candidate
+list, no "impact not checked"): only a resolved lookup adds a line. These tests
+fake each exit and check what reaches the model -- and that `status`,
+`briefing` and the automatic map, which rely on "non-zero means no answer", are
+untouched.
 """
 
 from __future__ import annotations
@@ -147,20 +149,20 @@ class SearchPathTest(unittest.TestCase):
         with patch.object(common.subprocess, "run", fake.run):
             return common.build_search_message(pattern, None)
 
-    def test_exit_2_lists_candidates_with_pick_numbers(self) -> None:
+    def test_exit_2_adds_no_candidates(self) -> None:
+        # Silent unless confident: an ambiguous target adds no candidate list
+        # and no "retry with --pick"; the text hits still go out.
         message = self.search((2, LOCATE_AMBIGUOUS))
-        self.assertIn("'Widget' is ambiguous", message)
-        self.assertIn("[1] Widget (class, src/ui/widget.ts:12)", message)
-        self.assertIn("[2] Widget (interface, src/api/types.ts:40)", message)
-        self.assertIn("[3] Widget (function, lib/widget.py)", message)
-        self.assertIn("--pick <n>", message)
-        self.assertIn("--path", message)
+        self.assertNotIn("ambiguous", message)
+        self.assertNotIn("[1] Widget", message)
+        self.assertNotIn("--pick", message)
         self.assertIn("2 text hits", message)
 
-    def test_exit_3_shows_the_suggestions(self) -> None:
-        message = self.search((3, NOT_FOUND), text=(0, {"results": []}), pattern="Widgte")
-        self.assertIn("'Widgte' not found", message)
-        self.assertIn("did you mean: Widget (src/ui/widget.ts), WidgetFactory", message)
+    def test_exit_3_adds_no_suggestions(self) -> None:
+        self.assertIsNone(self.search((3, NOT_FOUND), text=(0, {"results": []}), pattern="Widgte"))
+        message = self.search((3, NOT_FOUND), pattern="Widgte")
+        self.assertNotIn("did you mean", message)
+        self.assertNotIn("not found", message)
 
     def test_exit_3_without_suggestions_adds_nothing(self) -> None:
         # Most grep patterns are not symbol names; "not found" alone is noise.
@@ -168,18 +170,6 @@ class SearchPathTest(unittest.TestCase):
         message = self.search((3, NOT_FOUND_BARE))
         self.assertNotIn("not found", message)
         self.assertIn("2 text hits", message)
-
-    def test_pick_numbers_come_from_ix_never_the_list_position(self) -> None:
-        message = self.search((2, dict(AMBIGUOUS, candidates=[
-            {"name": "Widget", "kind": "class", "pick": 0},
-            {"name": "Widget", "kind": "interface", "pick": 1},
-        ])))
-        self.assertIn("[0] Widget (class); [1] Widget (interface)", message)
-        message = self.search((2, AMBIGUOUS_NO_PICK))
-        self.assertIn("is ambiguous: Widget (class, src/ui/widget.ts:12); Widget (interface", message)
-        self.assertNotIn("[1]", message)
-        self.assertNotIn("--pick", message)
-        self.assertIn("retry with --path <file>", message)
 
     def test_exit_4_adds_nothing(self) -> None:
         # Runs on every grep; mapping is the user's call, not the model's.
@@ -189,7 +179,8 @@ class SearchPathTest(unittest.TestCase):
         self.assertNotIn("ix map", message)
 
     def test_an_older_ix_exiting_1_with_the_record(self) -> None:
-        self.assertIn("[1] Widget (class, src/ui/widget.ts:12)", self.search((1, LOCATE_AMBIGUOUS)))
+        self.assertNotIn("[1] Widget", self.search((1, LOCATE_AMBIGUOUS)))
+        self.assertNotIn("did you mean", self.search((1, NOT_FOUND)))
 
     def test_real_error_timeout_and_bad_json_behave_as_before(self) -> None:
         for label, locate in {
@@ -210,12 +201,6 @@ class SearchPathTest(unittest.TestCase):
         resolved = {"resolvedTarget": {"name": "Widget", "kind": "class", "path": "src/ui/widget.ts"}}
         self.assertIn("symbol: Widget (class, widget.ts)", self.search((0, resolved)))
 
-    def test_long_candidate_lists_are_capped(self) -> None:
-        many = dict(AMBIGUOUS, candidates=[{"name": f"W{i}", "kind": "class", "pick": i + 1} for i in range(12)])
-        message = self.search((2, many))
-        self.assertIn("[5] W4 (class)", message)
-        self.assertNotIn("[6]", message)
-        self.assertIn("+7 more", message)
 
 
 class ReadPathTest(unittest.TestCase):
@@ -246,10 +231,8 @@ class ReadPathTest(unittest.TestCase):
         self.assertIn(["overview", "utils.py", "--format", "json"], fake.runs)
         self.assertIsNone(message)
 
-    def test_exit_3_shows_the_suggestions(self) -> None:
-        message = self.read(inventory=(1, REAL_ERROR), overview=(3, NOT_FOUND), impact=(3, NOT_FOUND))
-        self.assertIn("not found", message)
-        self.assertIn("did you mean: Widget (src/ui/widget.ts), WidgetFactory", message)
+    def test_exit_3_adds_nothing(self) -> None:
+        self.assertIsNone(self.read(inventory=(1, REAL_ERROR), overview=(3, NOT_FOUND), impact=(3, NOT_FOUND)))
 
     def test_exit_4_adds_nothing(self) -> None:
         for code in (4, 1):  # 1: an older ix
@@ -259,8 +242,7 @@ class ReadPathTest(unittest.TestCase):
                 )
 
     def test_an_older_ix_exiting_1_with_the_record(self) -> None:
-        message = self.read(inventory=(1, REAL_ERROR), overview=(1, NOT_FOUND), impact=(1, NOT_FOUND))
-        self.assertIn("did you mean: Widget (src/ui/widget.ts), WidgetFactory", message)
+        self.assertIsNone(self.read(inventory=(1, REAL_ERROR), overview=(1, NOT_FOUND), impact=(1, NOT_FOUND)))
 
     def test_real_error_timeout_and_bad_json_behave_as_before(self) -> None:
         self.assertIsNone(self.read(inventory=(1, REAL_ERROR), overview=(1, REAL_ERROR), impact=TimeoutError))
@@ -283,7 +265,8 @@ class ReadPathTest(unittest.TestCase):
             impact=(3, NOT_FOUND),
         )
         self.assertIn("1 entities: Widget", message)
-        self.assertEqual(1, message.count("did you mean"), message)
+        self.assertNotIn("did you mean", message)
+
 
 
 class WritePathTest(unittest.TestCase):
@@ -299,18 +282,13 @@ class WritePathTest(unittest.TestCase):
         with patch.object(common.subprocess, "run", ScriptedIx(impact=impact).run):
             return common.build_write_warning(path, self.root)
 
-    def test_exit_2_lists_candidates(self) -> None:
-        message = self.warn((2, AMBIGUOUS))
-        self.assertTrue(message.startswith("[ix] widget.ts:"), message)
-        self.assertIn("[1] Widget (class, src/ui/widget.ts:12)", message)
-        self.assertIn("--pick <n>", message)
+    def test_exit_2_adds_nothing(self) -> None:
+        # Silent unless confident: no "impact not checked", no candidates.
+        self.assertIsNone(self.warn((2, AMBIGUOUS)))
 
-    def test_exit_3_shows_the_suggestions_and_stays_quiet_without(self) -> None:
-        self.assertIn("did you mean: Widget (src/ui/widget.ts), WidgetFactory", self.warn((3, NOT_FOUND)))
-        self.assertIn(
-            "did you mean",
-            self.warn((3, NOT_FOUND), path=str(self.root / "src" / "ui" / "widget.ts")),
-        )
+    def test_exit_3_adds_nothing(self) -> None:
+        self.assertIsNone(self.warn((3, NOT_FOUND)))
+        self.assertIsNone(self.warn((3, NOT_FOUND), path=str(self.root / "src" / "ui" / "widget.ts")))
         self.assertIsNone(self.warn((3, NOT_FOUND_BARE)))
 
     def test_a_new_file_gets_no_suggestions(self) -> None:
@@ -319,18 +297,15 @@ class WritePathTest(unittest.TestCase):
         self.assertIsNone(self.warn((3, NOT_FOUND), path="src/ui/new_widget.ts"))
         self.assertIsNone(self.warn((1, NOT_FOUND), path=str(self.root / "new_widget.ts")))
 
-    def test_a_new_file_is_looked_for_where_the_command_runs(self) -> None:
-        # The session runs in src/ui; "widget.ts" there exists, and a
-        # same-named file at the workspace root must not make "new.ts" look old.
-        (self.root / "new.ts").write_text("")
+    def test_a_not_found_existing_file_adds_nothing_either(self) -> None:
+        # The session runs in src/ui; "widget.ts" there exists but ix does not
+        # know it: still nothing (no "did you mean").
         common = _load()
         fake = ScriptedIx(impact=(3, NOT_FOUND))
         session = self.root / "src" / "ui"
         with patch.object(common.subprocess, "run", fake.run):
-            self.assertIsNone(common.build_write_warnings(["new.ts"], self.root, session))
-            self.assertIn("did you mean", common.build_write_warnings(["widget.ts"], self.root, session))
-            # Without a session cwd, the workspace root is still the base.
-            self.assertIn("did you mean", common.build_write_warning("new.ts", self.root))
+            self.assertIsNone(common.build_write_warnings(["widget.ts"], self.root, session))
+            self.assertIsNone(common.build_write_warning("src/ui/widget.ts", self.root))
 
     def test_exit_4_adds_nothing(self) -> None:
         common = _load()
@@ -338,7 +313,7 @@ class WritePathTest(unittest.TestCase):
             self.assertIsNone(common.build_write_warnings(["a.py", "b.py", "c.py"], self.root))
 
     def test_an_older_ix_exiting_1_with_the_record(self) -> None:
-        self.assertIn("[1] Widget", self.warn((1, AMBIGUOUS)))
+        self.assertIsNone(self.warn((1, AMBIGUOUS)))
 
     def test_real_error_timeout_and_bad_json_behave_as_before(self) -> None:
         for impact in ((1, REAL_ERROR), TimeoutError, (2, "garbage"), (0, "garbage")):

@@ -13,7 +13,9 @@ This repo now mirrors the `ix-claude-plugin` content model as closely as Codex c
 - Codex-specific helper skills for routing and onboarding
 - the same graph-first operating guidance
 - the same agent playbooks, shipped here as reusable docs under `agents/`
-- hook behavior that front-runs shell search/read actions with Ix context
+- hooks that keep the graph current in the background and, by default, add nothing to what the model reads; Ix's hints are opt-in (see [Automatic Hooks](#automatic-hooks))
+
+By default the plugin adds nothing to the model's input: no MCP server, no skill descriptions in the skills list, no session-start text, no per-prompt or per-tool text. A session where Ix has nothing confident to say costs the same as one without the plugin. The skills still run when you type `$ix-…`; MCP and the hints are opt-in.
 
 Codex runtime limitation:
 - Codex does not currently expose Claude-style hook matchers for `Grep`, `Glob`, or `Read`, or the Claude plugin manifest format. File edits are hooked through Codex's `apply_patch` tool.
@@ -25,11 +27,13 @@ Codex runtime limitation:
 - `python3` in PATH for the installer and hook scripts
 - `ripgrep` (`rg`) is recommended
 
-Ix Pro is optional. If present, the `UserPromptSubmit` hook injects the Ix session briefing once per 10 minutes, matching the Claude plugin behavior.
+Ix Pro is optional. If present and `IX_CODEX_HINTS=1` is set, the `UserPromptSubmit` hook injects the Ix session briefing once per 10 minutes, matching the Claude plugin (where the switch is `IX_CLAUDE_HINTS=on`).
 
 ## Skills
 
 Codex registers every skill in [`plugins/ix-memory/skills/`](./plugins/ix-memory/skills/). Use the `$`-prefixed skill name in chat, for example `$ix-tutorial` or `$ix-understand`.
+
+Each skill has an `agents/openai.yaml` with `policy.allow_implicit_invocation: false`, so Codex leaves it out of the skills list it sends with every request: the model does not start one on its own, and their descriptions cost nothing when unused. Typing `$ix-…` runs the skill as before.
 
 Core analysis skills:
 
@@ -91,11 +95,11 @@ nothing in this repository keeps them in step with the Claude plugin's copies.
 
 | Trigger | Codex hook | Effect |
 |---------|------------|--------|
-| Codex session starts | `SessionStart` | Injects Ix operating guidance and the graph-first rules |
-| User sends a prompt | `UserPromptSubmit` | Injects `ix briefing` once per 10 min if Ix Pro is available |
-| Codex runs `Bash` with `grep`/`rg` | `PreToolUse` | Front-runs with `ix text` plus `ix locate` and injects a concise summary |
-| Codex runs `Bash` with read-style commands (`cat`, `sed`, `head`, `tail`, `awk`) | `PreToolUse` | Front-runs with `ix inventory`, `ix overview`, and `ix impact` for the target file |
-| Codex edits files (`apply_patch`, or a shell redirect) | `PreToolUse` | Warns with `ix impact` when a touched file has a medium/high/critical blast radius |
+| Codex session starts | `SessionStart` | Off by default: prints nothing. `IX_CODEX_HINTS=1`: short Ix guidance (what `ix callers`, `ix impact`, `ix read` answer; the `$ix-*` skills) |
+| User sends a prompt | `UserPromptSubmit` | Off by default. `IX_CODEX_HINTS=1`: injects `ix briefing` once per 10 min if Ix Pro is available |
+| Codex runs `Bash` with `grep`/`rg` | `PreToolUse` | Off by default. `IX_CODEX_SEARCH_HINTS=1`: front-runs with `ix text` plus `ix locate` and adds a concise summary |
+| Codex runs `Bash` with read-style commands (`cat`, `sed`, `head`, `tail`, `awk`) | `PreToolUse` | Off by default. `IX_CODEX_SEARCH_HINTS=1`: front-runs with `ix inventory`, `ix overview`, and `ix impact` for the target file |
+| Codex edits files (`apply_patch`, or a shell redirect) | `PreToolUse` | Off by default. `IX_CODEX_HINTS=1`: warns with `ix impact` when a touched file has a medium/high/critical blast radius |
 | Codex has edited files | `PostToolUse` | Requests the same guarded background refresh as `Stop` |
 | Codex finishes responding | `Stop` | Refreshes the graph in the background (`ix map <root> --silent`) — only for an already-mapped git repository, never `$HOME`, at most once per 2 minutes per repository |
 
@@ -105,6 +109,8 @@ Unsupported Claude-only hook points today:
 - `Read`
 
 All hook text meant for the model is returned as `hookSpecificOutput.additionalContext`, the only channel Codex adds to the model's input.
+
+The hints are off by default because they are added to what the model reads (next to a command's own output, or for the whole session), whether or not they change what it does next. Off, a hook starts no process for them: no `git`, no `ix`. Switched on, they say nothing when Ix is not confident: no "did you mean", no candidate list, no "impact not checked". Set a switch in the environment Codex starts in, e.g. `export IX_CODEX_HINTS=1`; only `1` turns one on.
 
 ### Hook trust
 
@@ -133,7 +139,7 @@ irm https://raw.githubusercontent.com/ix-infrastructure/ix-codex-plugin/main/cod
 ```
 
 The hosted installers cache the source checkout in `~/.ix/codex-plugin-source` and default to
-`--home --plugin --hooks --mcp`.
+`--home --plugin --hooks`. Add `--plugin --hooks --mcp` to also register the Ix MCP server (see [MCP](#mcp-opt-in)).
 
 They install `main` unless you ask for something else. To pin a tag, branch or full commit SHA,
 pass `--ref` or set `IX_CODEX_REF` (`--ref` wins if both are given):
@@ -164,7 +170,7 @@ If you only want the plugin and not the hooks:
 If you only want a repo-local install:
 
 ```bash
-./install.sh --repo /path/to/project --plugin --hooks --mcp
+./install.sh --repo /path/to/project --plugin --hooks
 ```
 
 If you want a fully local checkout for development or advanced flags, clone the repo and use the
@@ -173,7 +179,7 @@ local wrappers:
 ```bash
 git clone https://github.com/ix-infrastructure/ix-codex-plugin.git
 cd ix-codex-plugin
-./install.sh --home --plugin --hooks --mcp
+./install.sh --home --plugin --hooks
 ```
 
 ### What gets installed
@@ -192,8 +198,14 @@ Hooks (`--hooks`, for a Codex that does not run plugin hooks; skipped on `--home
   helper modules it loads, `session_start.py`, `user_prompt_submit.py`, `pre_tool_use.py`,
   `post_tool_use.py`, `stop.py`, and the Windows launcher `_launch.py`
 
-MCP:
+MCP (only with `--mcp`):
 - registered with Codex as `ix-memory`, served by the Ix CLI (`ix mcp`) — no file is installed
+
+### MCP (opt-in)
+
+The installer registers no MCP server unless you pass `--mcp`. An MCP server's tool definitions and instructions are sent with every Codex request, used or not. With `--mcp` it runs `ix mcp install --host codex`, which registers the CLI's own server.
+
+An upgrade without `--mcp` leaves an `ix mcp` registration from an earlier install in place and prints one line on how to remove it: `codex mcp remove ix-memory`. A registration of the `mcp/server.py` that 2.4.1 and earlier shipped is also left in place, with a line saying to re-run with `--mcp` (which replaces it with `ix mcp`) or remove it.
 
 ### Upgrading
 
@@ -205,9 +217,10 @@ Re-run the same installer; no flags are needed. Over any earlier version it:
   replaced in place, and every other hook in the file is kept;
 - checks everything before writing, then swaps the new files in together — a failed install
   leaves the previous one exactly as it was;
-- runs `ix mcp install --host codex` with a time limit and reports how it went. A registration
-  of the `mcp/server.py` that 2.4.1 and earlier shipped is replaced (and the old file removed);
-  any other server already named `ix-memory` is left alone unless you pass `--force`;
+- with `--mcp` only, runs `ix mcp install --host codex` with a time limit and reports how it went.
+  A registration of the `mcp/server.py` that 2.4.1 and earlier shipped is replaced (and the old file
+  removed); any other server already named `ix-memory` is left alone unless you pass `--force`.
+  Without `--mcp`, an existing registration is left as it is (see [MCP](#mcp-opt-in));
 - removes the `/tmp/ix-codex-hooks` cache older hooks used, if it is yours and holds only cache files;
 - with `--home` (not on Windows), once Codex runs the hooks bundled in the plugin and you have
   trusted them, takes the plugin's entries out of `~/.codex/hooks.json` and its scripts out of
@@ -221,7 +234,7 @@ that points elsewhere, a `hooks.json` that is not valid JSON, or a different `ix
 ### Home-local install
 
 ```bash
-./install.sh --home --plugin --hooks --mcp --mode copy
+./install.sh --home --plugin --hooks --mode copy
 ```
 
 This writes:
@@ -233,7 +246,7 @@ This writes:
 ### Repo-local install
 
 ```bash
-./install.sh --repo /path/to/project --plugin --hooks --mcp --mode copy
+./install.sh --repo /path/to/project --plugin --hooks --mode copy
 ```
 
 This writes:
@@ -245,7 +258,7 @@ This writes:
 ### Symlink mode for local development
 
 ```bash
-./install.sh --repo /path/to/project --plugin --hooks --mcp --mode symlink
+./install.sh --repo /path/to/project --plugin --hooks --mode symlink
 ```
 
 ### Help
@@ -306,8 +319,8 @@ Example output:
 }
 ```
 
-At the start of every Codex session the `SessionStart` hook reads this file and emits a
-one-line header into the session context:
+With `IX_CODEX_HINTS=1`, at the start of every Codex session the `SessionStart` hook reads this
+file and emits a one-line header into the session context (by default it prints nothing):
 
 ```
 ix-memory plugin v2.3.0 active | installed 2026-04-29 | commit a1b2c3d
@@ -317,8 +330,8 @@ ix-memory plugin v2.3.0 active | installed 2026-04-29 | commit a1b2c3d
 
 1. Reinstall: `./install.sh --repo /path/to/project --hooks`
 2. Check the new timestamp: `cat /path/to/project/.codex/ix-plugin-version.json`
-3. Start a new Codex session — the version line in the session context will reflect the new
-   install date and commit.
+3. Start a new Codex session with `IX_CODEX_HINTS=1` — the version line in the session context
+   will reflect the new install date and commit.
 
 If the version line is missing, the hooks were installed manually without using the installer.
 Run `./install.sh --repo /path/to/project --hooks` to write the file.

@@ -7,6 +7,7 @@ from common import (
     briefing_due,
     emit_json,
     find_workspace_root,
+    hints_enabled,
     ix_healthy,
     mark_briefing_sent,
     model_context,
@@ -17,6 +18,10 @@ from common import (
 
 
 def main() -> None:
+    # The Pro briefing is text in the model's input, so it is opt-in
+    # (IX_CODEX_HINTS=1). Off: exit before reading the event or any process.
+    if not hints_enabled():
+        return
     event = read_event()
     workspace_root = find_workspace_root(event.get("cwd"))
     if workspace_root is None or not ix_healthy(workspace_root):

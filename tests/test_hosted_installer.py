@@ -31,7 +31,8 @@ REPO = Path(__file__).resolve().parents[1]
 SH_INSTALLER = REPO / "codex-install.sh"
 PS_INSTALLER = REPO / "codex-install.ps1"
 GITHUB_URL = "https://github.com/ix-infrastructure/ix-codex-plugin.git"
-DEFAULT_ARGS = ["--home", "--plugin", "--hooks", "--mcp"]
+# No --mcp: the MCP server is opt-in (its tools are in every Codex request).
+DEFAULT_ARGS = ["--home", "--plugin", "--hooks"]
 
 STUB = textwrap.dedent(
     """
@@ -148,6 +149,12 @@ class HostedInstallerCases:
 
     def test_env_ref_installs_a_tag(self) -> None:
         self.assertEqual(self.first, self.install(IX_CODEX_REF="v1.0.0")["head"])
+
+    def test_mcp_is_forwarded_when_asked_for_and_then_alone(self) -> None:
+        run = self.install("--mcp")
+        self.assertEqual(sorted(["--home", "--mcp"]), sorted(run["argv"]))
+        run = self.install("--plugin", "--hooks", "--mcp")
+        self.assertEqual(sorted(["--home", "--plugin", "--hooks", "--mcp"]), sorted(run["argv"]))
 
     def test_ref_flag_installs_an_annotated_tag_and_is_not_forwarded(self) -> None:
         run = self.install("--ref", "v1.0.1", "--repo", "/some/project", "--plugin")
