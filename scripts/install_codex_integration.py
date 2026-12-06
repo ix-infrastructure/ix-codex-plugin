@@ -704,14 +704,79 @@ def rewrite_mcp_registration(config_path: Path, command: str, args: list[str]) -
 
 
 # --------------------------------------------------------------------------
+# Program lookup
+# --------------------------------------------------------------------------
+
+# What CreateProcess can start from a path: real executables, and batch files,
+# which it hands to cmd.exe itself. Anything else in PATHEXT (.ps1, .vbs, ...)
+# would fail to start, so it is not a hit.
+_WINDOWS_LAUNCHABLE = (".com", ".exe", ".bat", ".cmd")
+_DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD"
+
+
+def _find_program(
+    name: str,
+    extensions: tuple[str, ...] = _WINDOWS_LAUNCHABLE,
+    path_env: str | None = None,
+    pathext: str | None = None,
+    windows: bool | None = None,
+) -> str | None:
+    """The absolute path of `name` on PATH, never one in the working directory.
+
+    `shutil.which` on Windows looks in the current directory before PATH (always
+    on Python 3.11; on 3.12+ unless NoDefaultCurrentDirectoryInExePath is set)
+    and returns that hit as a relative path. The callers here drop a relative
+    path, so a same-named file where the installer was started hid the real
+    program. This lookup reads only absolute PATH entries. On Windows it tries
+    PATHEXT's extensions in order, limited to `extensions`; elsewhere it wants
+    an executable file of exactly that name, which is what `shutil.which` found.
+
+    The hooks have their own lookup; this script is installed and run apart
+    from them, so it does not import theirs.
+    """
+    if windows is None:
+        windows = os.name == "nt"
+    if path_env is None:
+        path_env = os.environ.get("PATH", "")
+    if windows:
+        if pathext is None:
+            pathext = os.environ.get("PATHEXT") or _DEFAULT_PATHEXT
+        allowed = {ext.lower() for ext in extensions}
+        exts = [ext.strip().lower() for ext in pathext.split(";")]
+        names = [name + ext for ext in exts if ext in allowed]
+    else:
+        names = [name]
+    for entry in path_env.split(os.pathsep):
+        entry = entry.strip().strip('"') if windows else entry
+        if not entry or not os.path.isabs(entry):
+            continue
+        for candidate_name in names:
+            candidate = os.path.join(entry, candidate_name)
+            if not os.path.isfile(candidate):
+                continue
+            if windows or os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
+def _git_executable() -> str | None:
+    """Git's absolute path. On Windows only `git.exe` counts: Git for Windows
+    ships one, and a `git.cmd` or `git.bat` would be run through cmd.exe."""
+    return _find_program("git", extensions=(".exe",))
+
+
+# --------------------------------------------------------------------------
 # Hooks
 # --------------------------------------------------------------------------
 
 
 def _source_git_commit() -> str | None:
+    git = _git_executable()
+    if git is None:
+        return None
     try:
         result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
+            [git, "rev-parse", "HEAD"],
             cwd=str(repo_root()),
             capture_output=True,
             text=True,
@@ -1023,10 +1088,7 @@ MIN_CODEX_FOR_PLUGIN_HOOKS = (0, 155, 0)
 
 
 def _codex_executable() -> str | None:
-    executable = shutil.which("codex", path=os.environ.get("PATH"))
-    if executable is None or not os.path.isabs(executable):
-        return None
-    return executable
+    return _find_program("codex")
 
 
 def _codex_version(executable: str) -> tuple[int, ...] | None:
@@ -1425,14 +1487,12 @@ def _ix_executable() -> str | None:
     Resolved rather than spawned by name because this script runs on Windows,
     where npm ships no `ix.exe` — only `ix.CMD` — and CreateProcess consults no
     PATHEXT, so `subprocess.run(["ix", ...])` raises FileNotFoundError however
-    well-formed the rest of the argv is. `shutil.which` DOES apply PATHEXT, so it
-    finds the shim. This is Ix#383's inner half, which the hooks' `ix_proc.py`
+    well-formed the rest of the argv is. `_find_program` applies PATHEXT, so it
+    finds the shim, and unlike `shutil.which` it never takes one from the
+    working directory. This is Ix#383's inner half, which the hooks' `ix_proc.py`
     already fixes for the hooks; every new `ix` call site has to do the same.
     """
-    executable = shutil.which("ix", path=os.environ.get("PATH"))
-    if executable is None or not os.path.isabs(executable):
-        return None
-    return executable
+    return _find_program("ix")
 
 
 def _ix_version(executable: str) -> tuple[int, ...] | None:
