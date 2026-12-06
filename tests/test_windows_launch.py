@@ -697,18 +697,29 @@ class WindowsLaunchTest(unittest.TestCase):
         state = self.tmp / "state"
         repo = self.tmp / "hook repo"
         repo.mkdir()
-        env = dict(os.environ)
+        env = {k: v for k, v in os.environ.items() if k not in ("IX_CODEX_HINTS", "IX_CODEX_SEARCH_HINTS")}
         env.update({
             "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")]),
             "IX_FAKE_LOG": str(log),
             "LOCALAPPDATA": str(state),
             "XDG_STATE_HOME": str(state),
         })
-        result = subprocess.run(
-            [sys.executable, str(HOOKS_DIR / "session_start.py")],
-            input=json.dumps({"hook_event_name": "SessionStart", "cwd": str(repo)}),
-            env=env, cwd=str(repo), capture_output=True, text=True, timeout=60,
-        )
+
+        def session_start(extra: dict[str, str]) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, str(HOOKS_DIR / "session_start.py")],
+                input=json.dumps({"hook_event_name": "SessionStart", "cwd": str(repo)}),
+                env={**env, **extra}, cwd=str(repo), capture_output=True, text=True, timeout=60,
+            )
+
+        # By default SessionStart prints nothing and starts no ix.
+        result = session_start({})
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", result.stdout)
+        self.assertEqual([], _read_log(log))
+
+        # Switched on, it reaches the fake ix.cmd and speaks.
+        result = session_start({"IX_CODEX_HINTS": "1"})
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn(["status"], _read_log(log))
         self.assertIn("Ix Memory is available", result.stdout)

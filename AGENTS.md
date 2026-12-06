@@ -146,7 +146,7 @@ Rules for every hook, the installers and every shipped asset. `tests/test_prefix
 5. **Background work stays on.** The automatic map after writes and at Stop prints nothing and costs no tokens.
 6. **Off means no process.** A switched-off hook returns before reading the event or starting `git` or `ix`.
 
-Switches (only `1` turns one on): `IX_CODEX_HINTS` (session-start guidance, Pro briefing, pre-edit warning), `IX_CODEX_SEARCH_HINTS` (search and read hints). The installer's `--mcp` registers `ix mcp`.
+Switches (only `1` turns one on): `IX_CODEX_HINTS` (session-start guidance, Pro briefing, pre-edit warning), `IX_CODEX_SEARCH_HINTS` (search and read hints). The installer's `--mcp` registers the CLI's own MCP server.
 
 ## Hook Notes
 

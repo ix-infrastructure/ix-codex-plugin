@@ -53,9 +53,9 @@ The MCP tools come from the Ix CLI's own server, `ix mcp`. The plugin ships no M
 
 `ix mcp install --host codex` registers `ix mcp` with Codex as the `ix-memory` server (`codex mcp add` writes it to `~/.codex/config.toml`, or `$CODEX_HOME/config.toml` when that is set).
 
-The installer registers it only with `--mcp` (opt-in: the server's tool definitions and instructions are sent with every Codex request). That step runs the command with a time limit and reports the outcome in one line: registered, already registered, a different `ix-memory` server left alone (`--force` replaces it), or no `codex` on PATH. Without `--mcp`, an existing `ix mcp` registration is left in place and the installer prints how to remove it (`codex mcp remove ix-memory`).
+The installer registers it only with `--mcp` (opt-in: the server's tool definitions and instructions are sent with every Codex request). That step runs the command with a time limit and reports the outcome in one line: registered, already registered, a different `ix-memory` server left alone (`--force` replaces it), or no `codex` on PATH. Without `--mcp`, an existing registration of the CLI's server is left in place and the installer prints how to remove it (`codex mcp remove ix-memory`).
 
-Versions up to 2.4.1 copied a Python server to `.codex/mcp/server.py`. An upgrade with `--mcp` replaces that registration with `ix mcp` and removes the old files; without it, both stay and the installer says so.
+Versions up to 2.4.1 copied a Python server to `.codex/mcp/server.py`. An upgrade with `--mcp` replaces that registration with the CLI's server and removes the old files; without it, both stay and the installer says so.
 
 ## Agent Playbooks
 
@@ -105,7 +105,7 @@ Hook caches and debounce stamps live in `${XDG_STATE_HOME:-~/.local/state}/ix-co
 | Grep/Glob tool interception | Dedicated `Grep`/`Glob` matchers | Bash command parse only | Same limitation as write detection |
 | `file_path` in PreToolUse event | Direct from `tool_input.file_path` | Parsed from the patch, or from the Bash command string | Bash parsing is less reliable for complex pipelines |
 | First-class agent delegation | Yes | Not installed | `agents/*.md` are reference text; the `$ix-*` skills cover the workflows |
-| MCP tools | Not registered | From `ix mcp` | Opt-in: the installer's `--mcp` step |
+| MCP tools | Not registered | From the CLI's own server | Opt-in: the installer's `--mcp` step |
 
 ## Safety Model
 

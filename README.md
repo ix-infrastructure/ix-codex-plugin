@@ -203,9 +203,11 @@ MCP (only with `--mcp`):
 
 ### MCP (opt-in)
 
-The installer registers no MCP server unless you pass `--mcp`. An MCP server's tool definitions and instructions are sent with every Codex request, used or not. With `--mcp` it runs `ix mcp install --host codex`, which registers the CLI's own server.
+The installer registers no MCP server unless you pass `--mcp`. An MCP server's tool definitions and instructions are sent with every Codex request, used or not.
+With that option it runs `ix mcp install --host codex`, which registers the CLI's own server.
 
-An upgrade without `--mcp` leaves an `ix mcp` registration from an earlier install in place and prints one line on how to remove it: `codex mcp remove ix-memory`. A registration of the `mcp/server.py` that 2.4.1 and earlier shipped is also left in place, with a line saying to re-run with `--mcp` (which replaces it with `ix mcp`) or remove it.
+An upgrade without `--mcp` leaves the CLI's MCP server registered if an earlier install registered it,
+and prints one line on how to remove it: `codex mcp remove ix-memory`. A registration of the `mcp/server.py` that 2.4.1 and earlier shipped is also left in place, with a line saying to re-run with `--mcp` (which replaces it with the CLI's server) or remove it.
 
 ### Upgrading
 
@@ -217,7 +219,8 @@ Re-run the same installer; no flags are needed. Over any earlier version it:
   replaced in place, and every other hook in the file is kept;
 - checks everything before writing, then swaps the new files in together — a failed install
   leaves the previous one exactly as it was;
-- with `--mcp` only, runs `ix mcp install --host codex` with a time limit and reports how it went.
+- with `--mcp` only,
+  runs `ix mcp install --host codex` with a time limit and reports how it went.
   A registration of the `mcp/server.py` that 2.4.1 and earlier shipped is replaced (and the old file
   removed); any other server already named `ix-memory` is left alone unless you pass `--force`.
   Without `--mcp`, an existing registration is left as it is (see [MCP](#mcp-opt-in));
