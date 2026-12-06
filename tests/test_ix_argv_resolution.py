@@ -283,7 +283,11 @@ class InstallerIxLaunchTest(unittest.TestCase):
             argv = ["install_codex_integration.py", "--repo", target, "--mcp"]
             # CODEX_HOME too: the installer reads the Codex config to recognise a
             # stale registration, and that must be a fixture, never the real one.
-            with patch.object(self.installer.shutil, "which", return_value=which_returns), \
+            # The installer's own PATH lookup, for `ix` only (not codex or git).
+            def fake_find(name, *args, **kwargs):
+                return which_returns if name == "ix" else None
+
+            with patch.object(self.installer, "_find_program", side_effect=fake_find), \
                     patch.object(self.installer.subprocess, "run", fake_run), \
                     patch.object(sys, "argv", argv), \
                     patch.dict(os.environ, {"CODEX_HOME": str(Path(target) / "codex-home")}), \
